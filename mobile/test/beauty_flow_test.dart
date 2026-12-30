@@ -86,6 +86,17 @@ class _FauxStyleDna extends StyleDnaRepository {
   @override
   Future<StyleDnaStatus> status() async =>
       const StyleDnaStatus(analysis: true, images: false);
+
+  /// Les looks gardés : l'écran les charge à l'ouverture.
+  List<SavedLook> storedLooks = const [];
+
+  final List<String> forgotten = [];
+
+  @override
+  Future<List<SavedLook>> looks() async => storedLooks;
+
+  @override
+  Future<void> deleteLook(String id) async => forgotten.add(id);
 }
 
 class _FauxSalons extends SalonRepository {

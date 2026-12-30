@@ -43,12 +43,11 @@ PREVIEW_PROMPT = (
     "Pas de texte, pas de logo, pas de filigrane."
 )
 
-TRYON_PROMPT = (
-    "Modifie uniquement la coiffure de la personne sur cette photo pour lui "
-    "donner : {style}. {details} Conserve son visage, sa peau, ses traits, son "
-    "expression et l'arrière-plan strictement identiques. Ne change ni l'âge, "
-    "ni la morphologie, ni la couleur de peau. Rendu photoréaliste."
-)
+#: La consigne d'essayage n'est plus écrite ici : elle est construite à partir
+#: des transformations cochées par `beauty_service.tryon_instruction`. Ce
+#: module n'a pas à savoir ce qu'est un brushing — il transporte des octets.
+#: L'ancienne version était figée sur « modifie uniquement la coiffure », ce qui
+#: rendait un maquillage ou une coloration impossibles par construction.
 
 
 def is_configured() -> bool:
@@ -229,15 +228,18 @@ async def preview(
 async def try_on(
     selfie: bytes,
     media_type: str,
-    style: str,
     *,
-    details: str = "",
+    instruction: str,
     consent: bool = False,
 ) -> bytes:
-    """Applique une coupe sur le selfie du client.
+    """Applique un look sur la photo du client.
 
-    Le selfie transite en mémoire et l'image produite est renvoyée directement :
-    ni l'un ni l'autre n'est écrit sur disque ou rattaché au compte.
+    `instruction` dit quoi changer et quoi préserver ; elle vient de
+    `beauty_service.tryon_instruction`, qui seul connaît le métier.
+
+    La photo transite en mémoire et l'image produite est renvoyée directement :
+    ni l'une ni l'autre n'est écrite sur disque ou rattachée au compte. Un look
+    mis en favori ne garde donc aucun visage — seulement ce qu'on a demandé.
     """
     if not consent:
         # Envoyer un visage à un tiers sans accord explicite serait un
@@ -249,10 +251,7 @@ async def try_on(
         )
 
     return await _call([
-        {
-            "type": "text",
-            "text": TRYON_PROMPT.format(style=style, details=details),
-        },
+        {"type": "text", "text": instruction},
         {
             "type": "image",
             "mime_type": media_type,

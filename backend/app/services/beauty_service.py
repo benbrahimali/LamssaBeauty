@@ -510,3 +510,89 @@ def brief(
         lignes.append(f"Dans ses mots : « {mots} »")
 
     return "\n\n".join(lignes)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# L'essayage sur sa propre photo (§2.4 — LOT 2)
+# ─────────────────────────────────────────────────────────────────────────────
+#: Ce que chaque objectif modifie réellement sur une photo de visage.
+#:
+#: Tout n'est pas essayable, et le dire franchement vaut mieux que produire une
+#: image fausse : une tenue n'est pas sur la photo, des ongles non plus. Les
+#: proposer à l'essayage reviendrait à inventer un résultat.
+TRYON_CHANGE_AR: dict[StyleGoal, str] = {
+    StyleGoal.HAIRCUT: "la coupe de cheveux",
+    StyleGoal.BEARD: "la barbe",
+    StyleGoal.BRUSHING: "la mise en forme des cheveux (brushing)",
+    StyleGoal.HAIRSTYLE: "la coiffure (attache, tresse, chignon)",
+    StyleGoal.HAIR_COLOR: "la couleur des cheveux",
+    StyleGoal.HIGHLIGHTS: "les mèches dans les cheveux",
+    StyleGoal.MAKEUP: "le maquillage",
+}
+
+TRYONABLE_GOALS: frozenset[StyleGoal] = frozenset(TRYON_CHANGE_AR)
+
+
+def is_tryonable(goal: StyleGoal) -> bool:
+    """Vrai si l'objectif se voit sur une photo de visage.
+
+    Faux pour une tenue et pour les soins : une veste n'est pas dans le cadre,
+    et un soin de la peau ne se simule pas honnêtement. L'app ne doit pas
+    offrir un bouton « essaie-la » qui produirait une image inventée.
+    """
+    return goal in TRYONABLE_GOALS
+
+
+class LookItem:
+    """Une transformation d'un look : un objectif, et quoi faire dessus."""
+
+    __slots__ = ("goal", "style", "details")
+
+    def __init__(self, goal: StyleGoal, style: str, details: str = "") -> None:
+        self.goal = goal
+        self.style = style
+        self.details = details
+
+
+#: Chaque fragment part dans une consigne : on borne, et on écrase les retours à
+#: la ligne qui serviraient à faire passer une fausse instruction.
+STYLE_MAX = 80
+DETAILS_MAX = 160
+
+#: Au-delà, la consigne demande trop de choses à la fois et le modèle en
+#: abandonne une partie en silence — mieux vaut un refus lisible.
+LOOK_MAX_ITEMS = 4
+
+
+def tryon_instruction(items: list[LookItem]) -> str:
+    """La consigne d'essayage, construite à partir des transformations cochées.
+
+    L'ancienne version était figée sur « modifie uniquement la coiffure » : un
+    maquillage ou une coloration demandés passaient par cette phrase et ne
+    pouvaient donc pas être rendus. La liste de ce qu'on change est maintenant
+    explicite, et tout ce qui n'y est pas doit rester identique — c'est ce qui
+    préserve l'identité visuelle de la personne (§9).
+    """
+    if not items:
+        raise ValueError("Aucune transformation à appliquer")
+
+    quoi = []
+    consignes = []
+    for item in items:
+        quoi.append(TRYON_CHANGE_AR[item.goal])
+        ligne = f"- {TRYON_CHANGE_AR[item.goal]} : {_one_line(item.style, STYLE_MAX)}"
+        precision = _one_line(item.details, DETAILS_MAX)
+        if precision:
+            ligne += f" ({precision})"
+        consignes.append(ligne)
+
+    return (
+        "Modifie sur cette photo uniquement "
+        + ", ".join(quoi)
+        + ".\n"
+        + "\n".join(consignes)
+        + "\n\nTout le reste doit rester strictement identique : le visage, les "
+        "traits, la peau, l'expression, la morphologie, l'âge et l'arrière-plan. "
+        "Ne change rien qui ne soit pas listé ci-dessus. Rendu photoréaliste, "
+        "même cadrage et même éclairage que la photo d'origine."
+    )

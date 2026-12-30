@@ -35,6 +35,7 @@ _archive/
 .pub-cache/
 .pub/
 mobile/build/
+mobile/android/build/
 mobile/coverage/
 app.*.symbols
 app.*.map.json

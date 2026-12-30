@@ -47,3 +47,32 @@ class QuestionOut(BaseModel):
     label_ar: str
     multi: bool
     options: list[OptionOut]
+
+
+class LookItemIn(BaseModel):
+    """Une transformation d'un look. `goal` est validé contre l'énumération par
+    la route : un objectif inventé ne doit pas entrer en base."""
+    goal: str = Field(max_length=40)
+    name: str = Field(max_length=80)
+    name_ar: str = Field(default="", max_length=80)
+    description_ar: str = Field(default="", max_length=240)
+
+
+class SavedLookIn(BaseModel):
+    """Ce qu'on garde d'un look : ses mots, pas un visage.
+
+    Aucun champ d'image personnelle ici, et c'est volontaire — garder le rendu
+    de l'essayage obligerait à conserver le visage du client (§9).
+    """
+    items: list[LookItemIn] = Field(min_length=1, max_length=4)
+    preview_url: str = Field(default="", max_length=300)
+    occasion: str = Field(default="", max_length=40)
+
+
+class SavedLookOut(BaseModel):
+    id: str
+    items: list[LookItemIn]
+    preview_url: str = ""
+    presentation: PresentationStyle | None = None
+    occasion: str = ""
+    created_at: datetime

@@ -57,7 +57,9 @@ async def test_l_essayage_est_refuse_sans_consentement_explicite():
     """
     settings.GEMINI_API_KEY = "test-key"
     with pytest.raises(HTTPException) as exc:
-        await gen.try_on(FAKE_IMAGE, "image/jpeg", "Fade", consent=False)
+        await gen.try_on(
+            FAKE_IMAGE, "image/jpeg", instruction="Change la coupe", consent=False
+        )
     assert exc.value.status_code == 403
 
 
@@ -65,7 +67,7 @@ async def test_l_essayage_est_refuse_sans_consentement_explicite():
 async def test_le_defaut_du_consentement_est_le_refus():
     settings.GEMINI_API_KEY = "test-key"
     with pytest.raises(HTTPException) as exc:
-        await gen.try_on(FAKE_IMAGE, "image/jpeg", "Fade")
+        await gen.try_on(FAKE_IMAGE, "image/jpeg", instruction="Change la coupe")
     assert exc.value.status_code == 403
 
 
@@ -163,10 +165,17 @@ def test_la_description_personnelle_entre_dans_le_sujet():
 
 
 def test_l_essayage_demande_de_preserver_le_visage():
-    """Sans cette consigne, le modèle « embellit » et change la personne."""
-    prompt = gen.TRYON_PROMPT.format(style="Fade", details="")
-    for exigence in ("visage", "expression", "peau"):
-        assert exigence in prompt.lower()
+    """Sans cette consigne, le modèle « embellit » et change la personne.
+
+    La consigne vient maintenant de `beauty_service` : c'est lui qui sait ce
+    qu'un objectif modifie, ce module ne fait que transporter des octets.
+    """
+    from app.models.enums import StyleGoal
+    from app.services.beauty_service import LookItem, tryon_instruction
+
+    prompt = tryon_instruction([LookItem(StyleGoal.HAIRCUT, "Fade")]).lower()
+    for exigence in ("visage", "expression", "peau", "arrière-plan"):
+        assert exigence in prompt
 
 
 # ── Traduction des erreurs du fournisseur ────────────────────────────────────

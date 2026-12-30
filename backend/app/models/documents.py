@@ -486,6 +486,57 @@ class BeautyProfile(Document):
         indexes = [IndexModel([("user_id", pymongo.ASCENDING)], unique=True)]
 
 
+class LookItemEmbedded(BaseModel):
+    """Une transformation gardée dans un look favori.
+
+    Ce sont les *mots* d'une proposition, pas une image : « fade côtés + volume
+    dessus », le nom en arabe, et l'objectif. De quoi réafficher le look, le
+    réessayer, et chercher le salon qui le fait.
+    """
+    goal: str
+    name: str
+    name_ar: str = ""
+    description_ar: str = ""
+
+
+class SavedLook(Document):
+    """Un look mis de côté (§2.4 — LOT 2).
+
+    **Aucune photo personnelle n'est stockée ici.** Ni le selfie, ni le rendu de
+    l'essayage : seulement ce qui a été demandé, plus l'URL de l'illustration
+    générique — un visage inventé, déjà en cache sur disque, partagé par tous
+    les clients à qui la même coupe est conseillée.
+
+    C'est le point important de ce document : garder un favori ne doit pas
+    transformer la fonctionnalité en album de visages. Conserver le rendu
+    obligerait à conserver un visage, donc à le protéger, le purger et le
+    justifier — pour un gain que le texte du look suffit à donner.
+    """
+    user_id: PydanticObjectId
+
+    #: Ce que la personne a mis de côté, dans l'ordre affiché.
+    items: list[LookItemEmbedded] = Field(default_factory=list)
+
+    #: L'illustration générique, quand elle avait été générée. Vide sinon : un
+    #: look reste valable sans image, il est d'abord un conseil écrit.
+    preview_url: str = ""
+
+    #: Le style de présentation au moment de l'enregistrement. Gardé parce que
+    #: l'illustration en dépend : changer de style plus tard ne doit pas faire
+    #: croire que l'image montre autre chose que ce qu'elle montre.
+    presentation: PresentationStyle | None = None
+
+    occasion: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+
+    class Settings:
+        name = "saved_looks"
+        indexes = [
+            IndexModel([("user_id", pymongo.ASCENDING),
+                        ("created_at", pymongo.DESCENDING)]),
+        ]
+
+
 class StockWatch(Document):
     """Un client attend le retour d'un produit en rupture (§3.9).
 
@@ -979,4 +1030,5 @@ ALL_DOCUMENTS = [
     Promotion,
     StockWatch,
     BeautyProfile,
+    SavedLook,
 ]

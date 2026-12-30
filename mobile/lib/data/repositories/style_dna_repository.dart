@@ -102,16 +102,20 @@ class StyleDnaRepository {
     return data['url']?.toString() ?? '';
   }
 
-  /// Applique la coupe sur le selfie du client.
+  /// Applique un look sur la photo du client.
+  ///
+  /// [items] porte les transformations actives : la coiffure seule, la coiffure
+  /// et la couleur, le maquillage seul… Chaque combinaison est un appel
+  /// distinct, et c'est ce qui permet de les activer une à une et de comparer
+  /// chaque rendu à l'original.
   ///
   /// [consent] doit traduire un accord explicite : la photo part chez un
   /// fournisseur externe, c'est une donnée biométrique. Le serveur refuse en
   /// 403 sans cet accord, et ne conserve ni la photo ni le rendu.
   Future<Uint8List> tryOn({
     required File selfie,
-    required String style,
+    required List<LookItem> items,
     required bool consent,
-    String details = '',
   }) async =>
       _api.postMultipartBytes(
         '/style-dna/tryon',
@@ -120,12 +124,37 @@ class StyleDnaRepository {
         filename: 'selfie.jpg',
         contentType: _contentTypeOf(selfie.path),
         fields: {
-          'style': style,
-          'details': details,
+          'items': jsonEncode(items.map((i) => i.toRequest()).toList()),
           'consent': consent.toString(),
         },
         timeout: _imageTimeout,
       );
+
+  /// Les looks gardés, du plus récent au plus ancien.
+  ///
+  /// Ce sont des mots, jamais un visage : ni le selfie ni le rendu de
+  /// l'essayage ne sont conservés côté serveur.
+  Future<List<SavedLook>> looks() async {
+    final data = await _api.get('/style-dna/looks') as List;
+    return data
+        .map((e) => SavedLook.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+  }
+
+  Future<SavedLook> saveLook({
+    required List<LookItem> items,
+    String previewUrl = '',
+    String occasion = '',
+  }) async {
+    final data = await _api.post('/style-dna/looks', body: {
+      'items': items.map((i) => i.toSaved()).toList(),
+      'preview_url': previewUrl,
+      'occasion': occasion,
+    }) as Map<String, dynamic>;
+    return SavedLook.fromJson(data);
+  }
+
+  Future<void> deleteLook(String id) => _api.delete('/style-dna/looks/$id');
 
   /// Avec [lat]/[lng], le serveur relie chaque proposition réservable aux
   /// salons qui savent la faire autour du client. Sans position, l'analyse
@@ -403,6 +432,102 @@ class GoalRecommendation {
         avoidAr:
             ((json['avoid_ar'] as List?) ?? const []).map((e) => e.toString()).toList(),
         bookable: json['bookable'] != false,
+      );
+}
+
+/// Une transformation d'un look : un objectif, et quoi faire dessus.
+///
+/// Sert aux deux sens de la conversation — ce qu'on demande à l'essayage, et ce
+/// qu'on garde en favori — parce que c'est la même chose décrite deux fois.
+class LookItem {
+  final String goal;
+  final String name;
+  final String nameAr;
+  final String descriptionAr;
+
+  const LookItem({
+    required this.goal,
+    required this.name,
+    this.nameAr = '',
+    this.descriptionAr = '',
+  });
+
+  String get label => nameAr.trim().isNotEmpty ? nameAr : name;
+  String get emoji => BeautyGoal.emojis[goal] ?? '🧬';
+
+  /// Ce que l'essayage attend : le nom sert de consigne, la description de
+  /// précision.
+  Map<String, String> toRequest() =>
+      {'goal': goal, 'style': name, 'details': descriptionAr};
+
+  Map<String, String> toSaved() => {
+        'goal': goal,
+        'name': name,
+        'name_ar': nameAr,
+        'description_ar': descriptionAr,
+      };
+
+  factory LookItem.fromJson(Map<String, dynamic> json) => LookItem(
+        goal: json['goal']?.toString() ?? '',
+        name: json['name']?.toString() ?? '',
+        nameAr: json['name_ar']?.toString() ?? '',
+        descriptionAr: json['description_ar']?.toString() ?? '',
+      );
+
+  factory LookItem.ofSuggestion(String goal, StyleSuggestion style) => LookItem(
+        goal: goal,
+        name: style.name,
+        nameAr: style.nameAr,
+        descriptionAr: style.descriptionAr,
+      );
+
+  /// Ce qui se voit sur une photo de visage, donc ce qui s'essaie.
+  ///
+  /// Une tenue et des soins n'en sont pas : proposer de les « essayer »
+  /// produirait une image inventée. Le serveur refuse, l'app ne le propose pas.
+  static const tryonable = {
+    'haircut',
+    'beard',
+    'brushing',
+    'hairstyle',
+    'hair_color',
+    'highlights',
+    'makeup',
+  };
+
+  bool get isTryonable => tryonable.contains(goal);
+}
+
+/// Un look mis de côté. Il ne contient aucune photo personnelle : seulement ce
+/// qui a été demandé, plus l'URL de l'illustration au visage générique.
+class SavedLook {
+  final String id;
+  final List<LookItem> items;
+  final String previewUrl;
+  final String presentation;
+  final String occasion;
+  final DateTime? createdAt;
+
+  const SavedLook({
+    required this.id,
+    this.items = const [],
+    this.previewUrl = '',
+    this.presentation = '',
+    this.occasion = '',
+    this.createdAt,
+  });
+
+  String get label => items.map((i) => i.label).join(' + ');
+
+  factory SavedLook.fromJson(Map<String, dynamic> json) => SavedLook(
+        id: json['id']?.toString() ?? '',
+        items: ((json['items'] as List?) ?? const [])
+            .map((e) => LookItem.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+        previewUrl: json['preview_url']?.toString() ?? '',
+        presentation: json['presentation']?.toString() ?? '',
+        occasion: json['occasion']?.toString() ?? '',
+        createdAt: DateTime.tryParse(json['created_at']?.toString() ?? ''),
       );
 }
 

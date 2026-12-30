@@ -285,6 +285,56 @@ void main() {
       );
     });
 
+    test('ce qui ne se voit pas sur un portrait ne s’essaie pas', () async {
+      await login(clientPhone);
+      final selfie = File('${Directory.systemTemp.path}/lamssa_selfie.jpg')
+        ..writeAsBytesSync(List<int>.filled(2048, 7));
+
+      // Une tenue n'est pas dans le cadre : l'« essayer » produirait une image
+      // inventée. Le serveur refuse avec une raison, avant tout appel externe.
+      await expectLater(
+        styleDna.tryOn(
+          selfie: selfie,
+          items: const [LookItem(goal: 'fashion', name: 'Linen jacket')],
+          consent: true,
+        ),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 400)),
+      );
+    });
+
+    test('un look mis de côté ne garde aucun visage', () async {
+      await login(clientPhone);
+      await styleDna.setProfile(presentation: Presentation.feminine);
+
+      final look = await styleDna.saveLook(
+        items: const [
+          LookItem(goal: 'brushing', name: 'Sleek brushing', nameAr: 'بروشينڨ أملس'),
+          LookItem(goal: 'makeup', name: 'Nude', nameAr: 'نيود'),
+        ],
+        occasion: 'wedding',
+      );
+      expect(look.items.length, 2);
+      expect(look.label, contains('نيود'));
+
+      expect((await styleDna.looks()).map((l) => l.id), contains(look.id));
+
+      await styleDna.deleteLook(look.id);
+      expect((await styleDna.looks()).map((l) => l.id), isNot(contains(look.id)));
+    });
+
+    test('effacer le profil efface aussi les looks gardés', () async {
+      await login(clientPhone);
+      await styleDna.setProfile(presentation: Presentation.feminine);
+      await styleDna.saveLook(
+        items: const [LookItem(goal: 'haircut', name: 'Fade')],
+      );
+
+      // « Efface mon profil beauté » veut dire « oublie ce que tu sais de moi
+      // ici » : laisser les favoris derrière serait une demi-suppression.
+      await styleDna.deleteProfile();
+      expect(await styleDna.looks(), isEmpty);
+    });
+
     test('l’essayage sans consentement est refusé avant tout appel externe',
         () async {
       await login(clientPhone);
@@ -294,7 +344,11 @@ void main() {
       // 403 (refus de consentement) ou 503 (pas de clé) : jamais un 500, et
       // jamais un succès.
       await expectLater(
-        styleDna.tryOn(selfie: selfie, style: 'Fade', consent: false),
+        styleDna.tryOn(
+          selfie: selfie,
+          items: const [LookItem(goal: 'haircut', name: 'Fade')],
+          consent: false,
+        ),
         throwsA(isA<ApiException>()
             .having((e) => e.statusCode, 'status', isIn([403, 503]))),
       );

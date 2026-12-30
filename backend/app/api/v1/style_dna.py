@@ -14,15 +14,25 @@ from fastapi import (
 )
 from pymongo.errors import DuplicateKeyError
 
+from beanie import PydanticObjectId
+
 from app.core.security import current_user
 from app.core.timeutils import utcnow
-from app.models.documents import BeautyProfile, User
+from app.models.documents import (
+    BeautyProfile,
+    LookItemEmbedded,
+    SavedLook,
+    User,
+)
 from app.models.enums import Occasion, PresentationStyle, StyleGoal
 from app.schemas.beauty import (
     BeautyProfileIn,
     BeautyProfileOut,
     GoalOut,
+    LookItemIn,
     QuestionOut,
+    SavedLookIn,
+    SavedLookOut,
 )
 from app.services import beauty_service, image_gen_service
 from app.services.style_match import find_matches
@@ -76,16 +86,77 @@ def _parse_goals(brut: str) -> list[StyleGoal]:
         morceau = morceau.strip()
         if not morceau:
             continue
-        try:
-            goal = StyleGoal(morceau)
-        except ValueError:
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT,
-                f"Objectif inconnu : {morceau}",
-            )
+        goal = _goal_of(morceau)
         if goal not in objectifs:
             objectifs.append(goal)
     return objectifs
+
+
+def _parse_items(
+    brut: str, *, style: str = "", details: str = "", goal: str = ""
+) -> list[beauty_service.LookItem]:
+    """Les transformations à appliquer, depuis `items` ou depuis un couple
+    `goal`/`style`.
+
+    Un objectif qui ne se voit pas sur une photo de visage est refusé : essayer
+    une tenue ou un soin des ongles sur un portrait produirait une image
+    inventée, et c'est exactement ce qu'on s'interdit.
+    """
+    bruts: list[dict] = []
+    if brut.strip():
+        if len(brut) > ANSWERS_MAX_CHARS:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Demande trop longue.")
+        try:
+            charge = json.loads(brut)
+        except ValueError:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Demande illisible.")
+        if not isinstance(charge, list):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Demande illisible.")
+        bruts = [c for c in charge if isinstance(c, dict)]
+    elif style.strip():
+        bruts = [{"goal": goal, "style": style, "details": details}]
+
+    if not bruts:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "Choisis au moins une transformation."
+        )
+    if len(bruts) > beauty_service.LOOK_MAX_ITEMS:
+        # Au-delà, le modèle laisse tomber une partie de la consigne sans le
+        # dire : un refus lisible vaut mieux qu'un rendu incomplet.
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"{beauty_service.LOOK_MAX_ITEMS} transformations au maximum à la fois.",
+        )
+
+    transformations: list[beauty_service.LookItem] = []
+    for cru in bruts:
+        objectif = _goal_of(str(cru.get("goal") or ""))
+        if not beauty_service.is_tryonable(objectif):
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                f"« {beauty_service.GOAL_LABEL_AR[objectif]} » ne s'essaie pas "
+                "sur une photo.",
+            )
+        nom = str(cru.get("style") or "").strip()
+        if not nom:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "Chaque transformation a besoin d'un nom."
+            )
+        transformations.append(
+            beauty_service.LookItem(
+                objectif, nom, str(cru.get("details") or "")
+            )
+        )
+    return transformations
+
+
+def _goal_of(brut: str) -> StyleGoal:
+    try:
+        return StyleGoal(brut.strip())
+    except ValueError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"Objectif inconnu : {brut}"
+        )
 
 
 def _parse_answers(brut: str) -> dict:
@@ -180,14 +251,20 @@ async def set_profile(body: BeautyProfileIn, user: User = Depends(current_user))
     summary="Effacer mon profil beauté",
 )
 async def delete_profile(user: User = Depends(current_user)):
-    """Droit à l'effacement (§9) : le profil part, le compte reste.
+    """Droit à l'effacement (§9) : tout ce que Beauty garde part, le compte reste.
 
-    C'est la seule donnée que ce module conserve — ni les photos ni les
-    analyses ne sont stockées, il n'y a donc rien d'autre à supprimer.
+    Le profil **et** les looks mis de côté : ce sont les deux seules choses que
+    ce module conserve. Ni les photos ni les analyses ne sont stockées, il n'y a
+    donc rien d'autre à supprimer.
+
+    Les deux ensemble, parce que « efface mon profil beauté » veut dire « oublie
+    ce que tu sais de moi ici » — laisser les favoris derrière serait une
+    demi-suppression que personne n'a demandée.
     """
     profil = await _profile(user)
     if profil is not None:
         await profil.delete()
+    await SavedLook.find({"user_id": user.id}).delete()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -255,27 +332,37 @@ async def style_preview(
     return {"url": url}
 
 
-@router.post("/tryon", summary="Essayer une coupe sur son selfie")
+@router.post("/tryon", summary="Essayer un look sur sa photo")
 async def style_tryon(
     file: UploadFile = File(...),
-    style: str = Form(...),
+    items: str = Form(""),
+    style: str = Form(""),
     details: str = Form(""),
+    goal: str = Form(StyleGoal.HAIRCUT.value),
     consent: bool = Form(False),
     user: User = Depends(current_user),
 ):
-    """Applique la coupe sur la photo du client.
+    """Applique un look sur la photo du client.
 
-    Le selfie part chez un fournisseur externe : c'est une donnée biométrique
+    `items` est un tableau JSON `[{goal, style, details}]` : c'est ce qui permet
+    d'activer et de désactiver chaque transformation séparément. La coiffure
+    seule, la coiffure et la couleur, ou le maquillage seul sont trois appels
+    différents, et chacun rend une image distincte à comparer à l'originale.
+
+    Les champs `style`/`goal` restent acceptés pour une transformation unique.
+
+    La photo part chez un fournisseur externe : c'est une donnée biométrique
     (loi 2004-63), donc `consent` doit être explicitement vrai. Ni la photo
     d'origine ni le rendu ne sont conservés — seule la **date** du consentement
     est gardée, pour pouvoir répondre « quand a-t-il accepté ? ».
     """
+    transformations = _parse_items(items, style=style, details=details, goal=goal)
+
     payload = await file.read()
     image = await image_gen_service.try_on(
         payload,
         file.content_type or "application/octet-stream",
-        style,
-        details=details,
+        instruction=beauty_service.tryon_instruction(transformations),
         consent=consent,
     )
 
@@ -288,6 +375,102 @@ async def style_tryon(
         await profil.save()
 
     return Response(content=image, media_type="image/jpeg")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Les looks mis de côté
+# ─────────────────────────────────────────────────────────────────────────────
+#: Un plafond par personne. Sans lui, la collection grossit sans fin pour un
+#: écran qui ne montrera jamais cinquante looks.
+LOOKS_MAX = 30
+
+
+def _look_out(look: SavedLook) -> SavedLookOut:
+    return SavedLookOut(
+        id=str(look.id),
+        items=[LookItemIn(**item.model_dump()) for item in look.items],
+        preview_url=look.preview_url,
+        presentation=look.presentation,
+        occasion=look.occasion,
+        created_at=look.created_at,
+    )
+
+
+@router.get(
+    "/looks", response_model=list[SavedLookOut], summary="Mes looks enregistrés"
+)
+async def list_looks(user: User = Depends(current_user)):
+    """Du plus récent au plus ancien.
+
+    Ce que l'app relit ici, ce sont des mots — jamais un visage : aucun selfie
+    ni rendu d'essayage n'est conservé (§9).
+    """
+    looks = (
+        await SavedLook.find({"user_id": user.id})
+        .sort("-created_at")
+        .limit(LOOKS_MAX)
+        .to_list()
+    )
+    return [_look_out(look) for look in looks]
+
+
+@router.post(
+    "/looks",
+    response_model=SavedLookOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Garder ce look",
+)
+async def save_look(body: SavedLookIn, user: User = Depends(current_user)):
+    """Enregistre un look : ses transformations, et rien d'autre.
+
+    L'illustration gardée est celle du visage générique, déjà en cache et
+    partagée entre clients. Le rendu de l'essayage, lui, n'est pas conservé —
+    le garder reviendrait à tenir un album de visages pour un gain que le texte
+    du look donne déjà.
+    """
+    for item in body.items:
+        _goal_of(item.goal)  # un objectif inventé n'entre pas en base
+
+    profil = await _profile(user)
+
+    # Le plus ancien cède la place : un plafond qui refuse l'ajout ferait
+    # buter la personne sur un message au lieu de garder ce qu'elle vient de
+    # choisir.
+    total = await SavedLook.find({"user_id": user.id}).count()
+    if total >= LOOKS_MAX:
+        anciens = (
+            await SavedLook.find({"user_id": user.id})
+            .sort("+created_at")
+            .limit(total - LOOKS_MAX + 1)
+            .to_list()
+        )
+        for vieux in anciens:
+            await vieux.delete()
+
+    look = SavedLook(
+        user_id=user.id,
+        items=[LookItemEmbedded(**item.model_dump()) for item in body.items],
+        preview_url=body.preview_url,
+        presentation=profil.presentation if profil else None,
+        occasion=body.occasion,
+    )
+    await look.insert()
+    return _look_out(look)
+
+
+@router.delete(
+    "/looks/{look_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Oublier ce look",
+)
+async def delete_look(look_id: PydanticObjectId, user: User = Depends(current_user)):
+    """Droit à l'effacement (§9). Filtré sur `user_id` : connaître l'identifiant
+    d'un look ne doit pas suffire à supprimer celui de quelqu'un d'autre."""
+    look = await SavedLook.find_one({"_id": look_id, "user_id": user.id})
+    if look is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Look introuvable.")
+    await look.delete()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

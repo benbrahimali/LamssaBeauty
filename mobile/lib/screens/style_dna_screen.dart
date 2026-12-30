@@ -68,6 +68,10 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
 
   bool _busy = false;
 
+  /// Les looks gardés. Chargés à l'ouverture de l'écran : c'est ce qu'on veut
+  /// revoir en premier quand on revient, avant de refaire une analyse.
+  List<SavedLook> _looks = const [];
+
   // Animations
   late AnimationController _pulseCtrl;
   late AnimationController _scanCtrl;
@@ -90,6 +94,29 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
     _scanLine = Tween<double>(begin: 0.0, end: 1.0)
         .animate(CurvedAnimation(parent: _scanCtrl, curve: Curves.easeInOut));
     _reveal = CurvedAnimation(parent: _revealCtrl, curve: Curves.easeOut);
+    unawaited(_loadLooks());
+    unawaited(_loadImageAvailability());
+  }
+
+  Future<void> _loadLooks() async {
+    try {
+      final looks = await context.read<StyleDnaRepository>().looks();
+      if (mounted) setState(() => _looks = looks);
+    } on ApiException {
+      // Les favoris sont un confort : leur absence ne doit pas empêcher une
+      // analyse. On n'affiche pas d'erreur pour une section facultative.
+    }
+  }
+
+  Future<void> _forgetLook(SavedLook look) async {
+    setState(() => _looks = [..._looks]..removeWhere((l) => l.id == look.id));
+    try {
+      await context.read<StyleDnaRepository>().deleteLook(look.id);
+    } on ApiException {
+      // Le serveur a refusé : on remet le look, sinon l'écran mentirait sur ce
+      // qui est réellement enregistré.
+      if (mounted) await _loadLooks();
+    }
   }
 
   @override
@@ -708,6 +735,10 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 36),
+              if (_looks.isNotEmpty) ...[
+                _buildSavedLooks(),
+                const SizedBox(height: 28),
+              ],
               // Feature list
               ..._introFeatures.map(_buildFeatureRow),
               const SizedBox(height: 36),
@@ -723,6 +754,67 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
         ),
       ],
     );
+  }
+
+  /// Les looks mis de côté.
+  ///
+  /// Ce sont des mots et une illustration au visage générique — jamais un
+  /// visage : ni le selfie ni le rendu de l'essayage ne sont conservés.
+  Widget _buildSavedLooks() {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SectionHeader(title: '🔖 الوكات المحفوظة'),
+      const SizedBox(height: 12),
+      ..._looks.map((look) => Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.card,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Row(children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      look.label,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.dmSans(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.text,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      look.items.map((i) => i.emoji).join(' '),
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              // Rejouer un look gardé sans refaire d'analyse : l'essayage
+              // n'est proposé que si une photo est encore en main, parce
+              // qu'aucune n'est conservée.
+              IconButton(
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                onPressed: () => _openLook(look.items),
+                icon: const Icon(Icons.visibility_outlined,
+                    size: 18, color: AppColors.gold),
+              ),
+              IconButton(
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                onPressed: () => _forgetLook(look),
+                icon: const Icon(Icons.delete_outline_rounded,
+                    size: 18, color: AppColors.sub),
+              ),
+            ]),
+          )),
+    ]);
   }
 
   static const _introFeatures = [
@@ -1137,6 +1229,8 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
               opacity: _reveal,
               child: Column(children: [
                 _buildResultHero(result),
+                if (_imagesAvailable && _selfie != null)
+                  _buildFullLookButton(result),
                 // Une section par objectif demandé. Le repli sur la liste à
                 // plat couvre l'analyse libre, sans objectif coché : le serveur
                 // renvoie alors ce qu'il a observé, sans découpage.
@@ -1250,6 +1344,37 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
   ];
   static const _emojis = ['✂️', '💈', '🔥', '✨', '🪒'];
 
+  /// Essayer tout le look d'un coup, puis décocher ce qu'on veut.
+  ///
+  /// N'apparaît qu'avec au moins deux transformations essayables : avec une
+  /// seule, le bouton de la carte fait déjà exactement ça.
+  Widget _buildFullLookButton(StyleDnaResult result) {
+    final look = _fullLook(result);
+    if (look.length < 2) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+      child: SizedBox(
+        width: double.infinity,
+        child: ElevatedButton.icon(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.gold,
+            foregroundColor: Colors.black,
+            minimumSize: const Size.fromHeight(50),
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16)),
+          ),
+          onPressed: () => _openLook(look),
+          icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+          label: Text('جرّب الوك كامل (${look.length})',
+              style: GoogleFonts.dmSans(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.black)),
+        ),
+      ),
+    );
+  }
+
   /// La réponse à un objectif, avec ses propres propositions.
   ///
   /// Chaque objectif a sa section : fusionner un brushing et une coloration
@@ -1303,7 +1428,9 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
             accent: _accents[i % _accents.length],
             emoji: reco.emoji,
             onBook: reco.bookable ? widget.onGoStaff : null,
-            onPreview: _imagesAvailable ? () => _openPreview(item) : null,
+            onPreview: _imagesAvailable
+                ? () => _openPreview(item, goal: reco.goal)
+                : null,
           );
         }),
         if (reco.avoidAr.isNotEmpty) _buildAvoidList(reco.avoidAr),
@@ -1311,16 +1438,36 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
     );
   }
 
-  void _openPreview(StyleSuggestion item) {
+  /// Ouvre une proposition seule.
+  ///
+  /// `goal` dit quoi modifier à l'essayage : sans lui, la consigne retombait
+  /// sur « modifie uniquement la coiffure » et un maquillage était impossible à
+  /// rendre. Une analyse libre, sans objectif coché, ne propose que des
+  /// coiffures — d'où le repli.
+  void _openPreview(StyleSuggestion item, {String goal = 'haircut'}) {
+    _openLook([LookItem.ofSuggestion(goal, item)]);
+  }
+
+  void _openLook(List<LookItem> items) {
+    if (items.isEmpty) return;
     StylePreviewSheet.show(
       context,
-      styleName: item.name,
-      styleLabel: item.nameAr.isNotEmpty ? item.nameAr : item.name,
-      details: item.descriptionAr,
+      items: items,
       presentationLabel: _profile?.labelAr ?? '',
+      occasion: _occasion ?? '',
       selfie: _selfie,
     );
   }
+
+  /// Le look complet : la meilleure proposition de chaque objectif essayable.
+  ///
+  /// C'est là que les bascules par transformation prennent leur sens — on part
+  /// de l'ensemble cohérent, puis on retire ce qu'on ne veut pas voir.
+  List<LookItem> _fullLook(StyleDnaResult result) => [
+        for (final reco in result.recommendations)
+          if (reco.items.isNotEmpty)
+            LookItem.ofSuggestion(reco.goal, reco.items.first),
+      ].where((i) => i.isTryonable).toList();
 
   Widget _buildStyleSuggestions(StyleDnaResult result) {
     return Padding(
