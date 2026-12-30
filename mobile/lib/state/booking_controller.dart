@@ -43,7 +43,12 @@ class BookingController extends ChangeNotifier {
 
   /// Prix affiché avant confirmation. Le serveur refait le calcul : c'est son
   /// prix qui est figé sur le RDV.
-  double get totalPrice => _selected.fold(0.0, (total, s) => total + s.price);
+  double get totalPrice =>
+      _selected.fold(0.0, (total, s) => total + s.finalPrice);
+
+  /// Prix catalogue, pour montrer ce que la promotion fait gagner.
+  double get totalBasePrice => _selected.fold(0.0, (total, s) => total + s.price);
+  bool get hasPromotion => _selected.any((s) => s.onPromotion);
   int get totalDuration => _selected.fold(0, (total, s) => total + s.duration);
 
   List<String> get _serviceIds => [for (final s in _selected) s.id];

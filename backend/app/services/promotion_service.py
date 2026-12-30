@@ -10,6 +10,12 @@ date de fin — ou ne démarrerait jamais.
 """
 from datetime import datetime
 
+from beanie import PydanticObjectId
+
+from app.core.timeutils import utcnow
+from app.models.documents import Promotion
+from app.models.enums import PromotionTarget
+
 
 def promo_is_live(
     *, active: bool, starts_at: datetime, ends_at: datetime, now: datetime
@@ -67,6 +73,40 @@ def savings_pct(base: float, final: float) -> float:
     if base <= 0:
         return 0.0
     return round(100 * savings(base, final) / base, 1)
+
+
+async def live_promotions_for(
+    salon_id: PydanticObjectId, target: PromotionTarget
+) -> dict[str, Promotion]:
+    """Les promotions en cours d'un salon, indexées par article visé.
+
+    Une seule par article : la création refuse déjà les chevauchements.
+    """
+    maintenant = utcnow()
+    promos = await Promotion.find(
+        {
+            "salon_id": salon_id,
+            "target": target.value,
+            "active": True,
+            "starts_at": {"$lte": maintenant},
+            "ends_at": {"$gt": maintenant},
+        }
+    ).to_list()
+    return {str(p.target_id): p for p in promos}
+
+
+async def promo_total_price(salon_id: PydanticObjectId, services: list) -> float:
+    """Prix d'un rendez-vous, promotions sur les prestations comprises.
+
+    Le total est figé sur le RDV à la réservation : une promotion qui se
+    termine entre-temps ne doit pas renchérir un client qui a déjà réservé.
+    """
+    promos = await live_promotions_for(salon_id, PromotionTarget.SERVICE)
+    maintenant = utcnow()
+    return round(
+        sum(effective_price(s.price, promos.get(str(s.id)), maintenant) for s in services),
+        2,
+    )
 
 
 def overlaps(

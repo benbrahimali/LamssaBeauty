@@ -28,6 +28,7 @@ from app.models.enums import (
     ReviewStatus,
     Role,
     SalonStatus,
+    PromotionTarget,
     SalonType,
     SalonVerification,
     SubscriptionStatus,
@@ -41,6 +42,11 @@ from app.schemas.salon import (
     StaffCreate,
     StaffUpdate,
     TimeOffCreate,
+)
+from app.services.promotion_service import (
+    effective_price,
+    live_promotions_for,
+    savings_pct,
 )
 from app.services import public_code
 from app.services.notification_service import notify_many
@@ -203,6 +209,28 @@ async def salon_detail(
     return await _salon_detail(salon)
 
 
+async def services_with_promotions(salon_id, services: list) -> list[dict]:
+    """Le catalogue avec le prix réellement payé.
+
+    `price` reste le prix affiché en temps normal et `final_price` celui du
+    moment : montrer les deux est tout l'intérêt d'une promotion.
+    """
+    promos = await live_promotions_for(salon_id, PromotionTarget.SERVICE)
+    maintenant = utcnow()
+    cartes = []
+    for service in services:
+        final = effective_price(service.price, promos.get(str(service.id)), maintenant)
+        cartes.append(
+            {
+                **jsonable_encoder(service),
+                "final_price": final,
+                "on_promotion": final < round(service.price, 2),
+                "savings_pct": savings_pct(service.price, final),
+            }
+        )
+    return cartes
+
+
 def attach_avatars(staff: list[dict], avatars: dict[str, str | None]) -> list[dict]:
     """Ajoute à chaque membre la photo de son compte, retrouvée par `user_id`."""
     return [{**m, "avatar_url": avatars.get(str(m.get("user_id")))} for m in staff]
@@ -236,7 +264,7 @@ async def _salon_detail(salon: Salon):
         "salon": salon,
         "is_open_now": is_open_now(salon),
         "staff": await _staff_with_avatars(staff),
-        "services": services,
+        "services": await services_with_promotions(salon_id, services),
         "reviews": reviews,
     }
 
@@ -384,7 +412,9 @@ async def list_services(salon_id: PydanticObjectId, include_inactive: bool = Fal
     query = {"salon_id": salon_id}
     if not include_inactive:
         query["active"] = True
-    return await Service.find(query).to_list()
+    return await services_with_promotions(
+        salon_id, await Service.find(query).to_list()
+    )
 
 
 @router.post("/{salon_id}/services", status_code=201, summary="Ajouter un service")

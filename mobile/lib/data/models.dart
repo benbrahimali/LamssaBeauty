@@ -381,6 +381,12 @@ class ServiceItem {
   final String description;
   final int bufferMin;
 
+  /// Prix réellement payé, promotion comprise. Calculé par le serveur :
+  /// l'app ne refait jamais le prix.
+  final double finalPrice;
+  final bool onPromotion;
+  final double savingsPct;
+
   const ServiceItem({
     required this.id,
     required this.name,
@@ -393,7 +399,10 @@ class ServiceItem {
     this.category = SalonType.mixte,
     this.description = '',
     this.bufferMin = 10,
-  });
+    double? finalPrice,
+    this.onPromotion = false,
+    this.savingsPct = 0,
+  }) : finalPrice = finalPrice ?? price;
 
   factory ServiceItem.fromJson(Map<String, dynamic> json) {
     final category = SalonTypeExt.parse(json['category']?.toString());
@@ -409,6 +418,9 @@ class ServiceItem {
       category: category,
       description: json['description']?.toString() ?? '',
       bufferMin: _toInt(json['buffer_min'], 10),
+      finalPrice: (json['final_price'] as num?)?.toDouble(),
+      onPromotion: json['on_promotion'] == true,
+      savingsPct: (json['savings_pct'] as num?)?.toDouble() ?? 0,
     );
   }
 }

@@ -16,6 +16,7 @@ from app.schemas.promotion import PromotionCreate, PromotionUpdate
 from app.services.promotion_service import (
     discounted_price,
     effective_price,
+    live_promotions_for,
     overlaps,
     promo_is_live,
     savings,
@@ -82,26 +83,6 @@ async def _target_price(salon: Salon, target: PromotionTarget, target_id) -> flo
     if article is None or article.salon_id != salon.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, introuvable)
     return article.price
-
-
-async def live_promotions_for(
-    salon_id: PydanticObjectId, target: PromotionTarget
-) -> dict[str, Promotion]:
-    """Les promotions en cours d'un salon, indexées par article visé.
-
-    Une seule par article : la création refuse déjà les chevauchements.
-    """
-    maintenant = utcnow()
-    promos = await Promotion.find(
-        {
-            "salon_id": salon_id,
-            "target": target.value,
-            "active": True,
-            "starts_at": {"$lte": maintenant},
-            "ends_at": {"$gt": maintenant},
-        }
-    ).to_list()
-    return {str(p.target_id): p for p in promos}
 
 
 # ─────────────────────────────────────────────────────────────────────────────

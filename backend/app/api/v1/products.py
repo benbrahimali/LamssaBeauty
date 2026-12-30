@@ -19,12 +19,15 @@ from app.models.documents import (
     StockMovement,
     User,
 )
-from app.api.v1.promotions import live_promotions_for
 from app.models.enums import NotificationType, PromotionTarget, Role, StockReason
 from app.schemas.product import ProductCreate, ProductUpdate, SaleCreate, StockAdjust
 from app.services import cloudinary_service
 from app.services.notification_service import notify
-from app.services.promotion_service import effective_price, savings_pct
+from app.services.promotion_service import (
+    effective_price,
+    live_promotions_for,
+    savings_pct,
+)
 from app.services.stock_service import (
     alert_message,
     apply_delta,

@@ -20,7 +20,7 @@ double? servicesTotal(List<ServiceItem> catalogue, List<String> ids) {
   for (final id in ids) {
     final service = catalogue.where((s) => s.id == id).firstOrNull;
     if (service == null) return null;
-    total += service.price;
+    total += service.finalPrice;
   }
   return total;
 }
@@ -105,7 +105,7 @@ class ServicesEditor extends StatelessWidget {
               color: actif ? AppColors.gold : AppColors.sub,
             ),
             const SizedBox(width: 6),
-            Text('$nom · ${formatDt(service.price)}',
+            Text('$nom · ${formatDt(service.finalPrice)}',
                 style: AppTextStyle.dmSans(
                   size: 12,
                   weight: actif ? FontWeight.w700 : FontWeight.w400,

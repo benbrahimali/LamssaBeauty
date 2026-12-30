@@ -9,6 +9,7 @@ import '../theme/app_theme.dart';
 import '../widgets/salon_thumb.dart';
 import '../widgets/async_states.dart';
 import '../widgets/common_widgets.dart';
+import '../core/money.dart';
 
 /// Tunnel de réservation (§3.3) : coiffeur → service → jour → créneau.
 /// Les créneaux viennent du moteur serveur ; aucun horaire n'est deviné ici.
@@ -294,8 +295,17 @@ class _BookingScreenState extends State<BookingScreen> {
                           style: AppTextStyle.dmSans(size: 11, color: AppColors.sub)),
                     ]),
                   ),
-                  Text('${service.price.toStringAsFixed(0)} DT',
-                      style: AppTextStyle.playfair(size: 16, color: AppColors.gold)),
+                  Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                    if (service.onPromotion)
+                      Text(formatDt(service.price),
+                          style:
+                              AppTextStyle.dmSans(size: 10, color: AppColors.sub)
+                                  .copyWith(
+                                      decoration: TextDecoration.lineThrough)),
+                    Text(formatDt(service.finalPrice),
+                        style:
+                            AppTextStyle.playfair(size: 16, color: AppColors.gold)),
+                  ]),
                   const SizedBox(width: 10),
                   // La case dit qu'on peut en cocher plusieurs : une simple
                   // bordure dorée laissait croire à un choix unique.
@@ -546,8 +556,14 @@ class _BookingScreenState extends State<BookingScreen> {
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
             Text('المجموع',
                 style: AppTextStyle.dmSans(size: 14, weight: FontWeight.w700)),
-            Text('${controller.totalPrice.toStringAsFixed(0)} DT',
-                style: AppTextStyle.playfair(size: 20, color: AppColors.gold)),
+            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              if (controller.hasPromotion)
+                Text(formatDt(controller.totalBasePrice),
+                    style: AppTextStyle.dmSans(size: 11, color: AppColors.sub)
+                        .copyWith(decoration: TextDecoration.lineThrough)),
+              Text(formatDt(controller.totalPrice),
+                  style: AppTextStyle.playfair(size: 20, color: AppColors.gold)),
+            ]),
           ]),
         ]),
       ),

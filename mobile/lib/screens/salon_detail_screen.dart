@@ -14,6 +14,7 @@ import '../theme/app_theme.dart';
 import '../widgets/async_states.dart';
 import '../widgets/common_widgets.dart';
 import '../core/directions.dart';
+import '../core/money.dart';
 
 class SalonDetailScreen extends StatefulWidget {
   final Salon salon;
@@ -422,10 +423,20 @@ class _ServiceRow extends StatelessWidget {
               style: GoogleFonts.dmSans(fontSize: 11, color: AppColors.sub)),
         ])),
         Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Text('${service.price.toStringAsFixed(0)} DT',
+          // En promotion, les deux prix : la remise ne se voit que par
+          // rapport au prix de départ.
+          if (service.onPromotion)
+            Text(formatDt(service.price),
+                style: AppTextStyle.dmSans(size: 11, color: AppColors.sub)
+                    .copyWith(decoration: TextDecoration.lineThrough)),
+          Text(formatDt(service.finalPrice),
               style: GoogleFonts.playfairDisplay(
                 fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.gold,
               )),
+          if (service.onPromotion) ...[
+            const SizedBox(height: 4),
+            PromoBadge(savingsPct: service.savingsPct),
+          ],
           const SizedBox(height: 8),
           GestureDetector(
             onTap: onBook,

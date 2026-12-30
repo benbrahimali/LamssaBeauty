@@ -27,6 +27,7 @@ from app.models.enums import (
     SalonStatus,
 )
 from app.services.availability import Interval, free_slots, slot_is_free
+from app.services.promotion_service import promo_total_price
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -304,7 +305,9 @@ async def create_booking(
             client_id=client_id,
             service_ids=service_ids,
             service_names=[s.name for s in services],
-            price_total=total_price(services),
+            # Prix promotionnel compris, puis figé : une promotion qui se
+            # termine demain ne renchérit pas un client qui a déjà réservé.
+            price_total=await promo_total_price(salon.id, services),
             start=start,
             end=end,
             source=source,

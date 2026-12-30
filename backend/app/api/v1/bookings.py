@@ -44,8 +44,8 @@ from app.services.booking_service import (
     bookings_with_clients,
     resolve_services,
     total_duration,
-    total_price,
 )
+from app.services.promotion_service import promo_total_price
 from app.services.notification_service import notify, notify_many
 from app.services.split_engine import SplitEngine
 
@@ -388,7 +388,8 @@ async def complete(
         noms_ajoutes = [s.name for s in services if s.id in set(ajoutes)]
         booking.service_ids = ids
         booking.service_names = [s.name for s in services]
-        booking.price_total = total_price(services)
+        # Promotions en cours comprises : le client paie ce qui est affiché.
+        booking.price_total = await promo_total_price(booking.salon_id, services)
         booking.end = booking.start + timedelta(minutes=total_duration(services))
         booking.note = (
             f"{booking.note} | {services_change_note(noms_ajoutes, noms_retires)}"
