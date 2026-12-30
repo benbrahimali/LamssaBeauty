@@ -11,6 +11,7 @@ import '../state/auth_controller.dart';
 import '../state/reels_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/async_states.dart';
+import '../widgets/bottom_nav.dart';
 
 /// Fil des reels (§3.8) — vidéos courtes de coiffeurs et de salons.
 ///
@@ -59,17 +60,22 @@ class _ReelsScreenState extends State<ReelsScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       floatingActionButton: _canPublish
-          ? FloatingActionButton(
-              backgroundColor: AppColors.gold,
-              foregroundColor: Colors.black,
-              onPressed: controller.publishing ? null : _pickAndPublish,
-              child: controller.publishing
-                  ? const SizedBox(
-                      width: 20, height: 20,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2.2, color: Colors.black),
-                    )
-                  : const Icon(Icons.videocam_rounded),
+          ? Padding(
+              // Les reels sont devenus un onglet : la barre flotte désormais
+              // par-dessus, et un bouton laissé à sa place passerait dessous.
+              padding: const EdgeInsets.only(bottom: kBottomNavHeight - 16),
+              child: FloatingActionButton(
+                backgroundColor: AppColors.gold,
+                foregroundColor: Colors.black,
+                onPressed: controller.publishing ? null : _pickAndPublish,
+                child: controller.publishing
+                    ? const SizedBox(
+                        width: 20, height: 20,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2.2, color: Colors.black),
+                      )
+                    : const Icon(Icons.videocam_rounded),
+              ),
             )
           : null,
       body: _buildBody(controller),

@@ -9,10 +9,19 @@ import '../data/models.dart';
 /// professionnels quatre. Avec de simples index, changer de rôle depuis le
 /// profil (index 4) envoyait le gérant sur un onglet inexistant : écran vide.
 /// Un onglet identifié se retrouve dans l'autre rôle, ou retombe sur l'accueil.
+/// Hauteur occupée par la barre, marge comprise.
+///
+/// La barre flotte au-dessus du contenu : un écran qui pose quelque chose en
+/// bas — le bouton « publier » des reels — doit s'en écarter, sinon il passe
+/// dessous et devient intouchable. Une seule valeur, pour que les deux ne
+/// puissent pas diverger.
+const double kBottomNavHeight = 92;
+
 enum LamssaTab {
   home,
   explore,
   trending,
+  reels,
   dashboard,
   agenda,
   cash,
@@ -26,18 +35,21 @@ List<LamssaTab> tabsFor(AppRole role) => switch (role) {
           LamssaTab.home,
           LamssaTab.explore,
           LamssaTab.trending,
+          LamssaTab.reels,
           LamssaTab.notifications,
           LamssaTab.profile,
         ],
       AppRole.owner => const [
           LamssaTab.home,
           LamssaTab.dashboard,
+          LamssaTab.reels,
           LamssaTab.notifications,
           LamssaTab.profile,
         ],
       AppRole.coiffeur => const [
           LamssaTab.agenda,
           LamssaTab.cash,
+          LamssaTab.reels,
           LamssaTab.notifications,
           LamssaTab.profile,
         ],
@@ -59,6 +71,11 @@ _NavItemData _itemFor(LamssaTab tab, {required bool isGuest}) => switch (tab) {
         const _NavItemData(icon: Icons.search_rounded, label: 'اكتشف'),
       LamssaTab.trending => const _NavItemData(
           icon: Icons.local_fire_department_rounded, label: 'موضة'),
+      // Les reels étaient derrière un bouton du fil « موضة » et une ligne du
+      // profil : personne ne les trouvait. C'est pourtant le levier
+      // d'acquisition (§8.3) — on ne vend pas un salon, on montre son travail.
+      LamssaTab.reels => const _NavItemData(
+          icon: Icons.play_circle_fill_rounded, label: 'ريلز'),
       LamssaTab.dashboard =>
         const _NavItemData(icon: Icons.bar_chart_rounded, label: 'داشبورد'),
       LamssaTab.agenda =>
@@ -217,12 +234,19 @@ class _NavItem extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 3),
-              Text(
-                item.label,
-                style: GoogleFonts.dmSans(
-                  fontSize: 10,
-                  fontWeight: isActive ? FontWeight.w700 : FontWeight.w400,
-                  color: isActive ? AppColors.gold : const Color(0xFF3A3A50),
+              // Six onglets côté client ne laissent plus assez de large pour
+              // « إشعارات » à taille fixe : le libellé se réduit plutôt que de
+              // déborder, y compris avec une police système agrandie.
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  item.label,
+                  maxLines: 1,
+                  style: GoogleFonts.dmSans(
+                    fontSize: 10,
+                    fontWeight: isActive ? FontWeight.w700 : FontWeight.w400,
+                    color: isActive ? AppColors.gold : const Color(0xFF3A3A50),
+                  ),
                 ),
               ),
               const SizedBox(height: 2),

@@ -23,6 +23,9 @@ enum NotificationTarget {
   /// Fil des réalisations.
   trending,
 
+  /// Le fil des reels.
+  reels,
+
   /// La fiche d'un salon, désignée par `salon_id` dans la notification.
   salon,
 
@@ -70,6 +73,12 @@ NotificationTarget targetFor(String type, AppRole role) {
 
     case 'new_portfolio':
       return NotificationTarget.trending;
+
+    case 'reel_liked':
+      // « Quelqu'un a aimé ta vidéo » menait nulle part tant que les reels
+      // vivaient derrière un sous-menu. Maintenant qu'ils ont leur onglet,
+      // l'auteur peut aller voir.
+      return NotificationTarget.reels;
 
     case 'new_promotion':
     case 'back_in_stock':

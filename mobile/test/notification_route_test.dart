@@ -114,6 +114,17 @@ void main() {
     });
   });
 
+  group('Reels (§3.8)', () {
+    test('un « j’aime » mène au fil des reels', () {
+      // Tant que les reels vivaient derrière un sous-menu, la notification ne
+      // menait nulle part : l'auteur était prévenu sans pouvoir aller voir.
+      for (final role in AppRole.values) {
+        expect(targetFor('reel_liked', role), NotificationTarget.reels);
+        expect(isActionable('reel_liked', role), isTrue);
+      }
+    });
+  });
+
   group('Robustesse', () {
     test('un type inconnu ne mène nulle part', () {
       // Un serveur plus récent peut inventer un type : mieux vaut ne rien

@@ -27,6 +27,7 @@ import 'screens/notifications_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/owner_dashboard_screen.dart';
 import 'screens/profile_screen.dart';
+import 'screens/reels_screen.dart';
 import 'screens/salon_detail_screen.dart';
 import 'screens/splash_screen.dart';
 import 'screens/style_dna_screen.dart';
@@ -39,6 +40,7 @@ import 'state/portfolio_controller.dart';
 import 'theme/app_theme.dart';
 import 'widgets/async_states.dart';
 import 'widgets/bottom_nav.dart';
+import 'widgets/swipe_pager.dart';
 import 'widgets/reviews_moderation_sheet.dart';
 import 'widgets/my_reviews.dart';
 
@@ -171,6 +173,9 @@ class _AppShellState extends State<_AppShell> {
 
       case NotificationTarget.trending:
         allerA(LamssaTab.trending);
+
+      case NotificationTarget.reels:
+        allerA(LamssaTab.reels);
 
       case NotificationTarget.salon:
         _openSalonFromNotification(data['salon_id']?.toString());
@@ -490,16 +495,44 @@ class _AppShellState extends State<_AppShell> {
 
   /// Un seul aiguillage pour tous les rôles : l'onglet dit ce qu'il faut
   /// afficher, indépendamment de sa position dans la barre.
-  Widget _buildMainContent(AppRole role) => switch (_tab) {
-        LamssaTab.home => role == AppRole.owner
-            ? OwnerDashboardScreen(
-                onNav: (_) => setState(() => _tab = LamssaTab.dashboard))
-            : HomeScreen(
-                onGoSalon: _goSalon,
-                onGoCoiffeur: _goCoiffeur,
-                onNav: (i) => setState(() => _tab = tabsFor(role)[i]),
-                onStyleDna: _goStyleDna,
-              ),
+  ///
+  /// L'accueil et les reels font exception : ils vivent dans un même glisseur,
+  /// pour qu'un mouvement du doigt passe de l'un à l'autre.
+  Widget _buildMainContent(AppRole role) {
+    // Le premier onglet du rôle : l'accueil du client et du gérant, l'agenda
+    // du coiffeur. C'est son écran de départ, et c'est de là qu'on glisse.
+    final glissables = [tabsFor(role).first, LamssaTab.reels];
+    if (glissables.contains(_tab)) {
+      return SwipePager(
+        index: glissables.indexOf(_tab),
+        onIndexChanged: (i) => setState(() => _tab = glissables[i]),
+        builders: [
+          (_) => _tabContentOf(glissables[0], role),
+          (_) => _reelsContent(),
+        ],
+      );
+    }
+    return _tabContent(role);
+  }
+
+  Widget _homeContent(AppRole role) => role == AppRole.owner
+      ? OwnerDashboardScreen(
+          onNav: (_) => setState(() => _tab = LamssaTab.dashboard))
+      : HomeScreen(
+          onGoSalon: _goSalon,
+          onGoCoiffeur: _goCoiffeur,
+          onNav: (i) => setState(() => _tab = tabsFor(role)[i]),
+          onStyleDna: _goStyleDna,
+        );
+
+  Widget _reelsContent() =>
+      ReelsScreen(onGoStaff: _goStaffById, onGoSalon: _goSalonById);
+
+  Widget _tabContent(AppRole role) => _tabContentOf(_tab, role);
+
+  Widget _tabContentOf(LamssaTab tab, AppRole role) => switch (tab) {
+        LamssaTab.home => _homeContent(role),
+        LamssaTab.reels => _reelsContent(),
         LamssaTab.explore => ExploreScreen(onGoSalon: _goSalon),
         LamssaTab.trending => TrendingScreen(
             onGoStaff: _goStaffById, onGoSalon: _goSalonById),
@@ -515,6 +548,7 @@ class _AppShellState extends State<_AppShell> {
             onGoSalon: _goSalonById,
           ),
       };
+
 
   /// Depuis le fil « En vogue » on n'a que l'identifiant du coiffeur : on charge
   /// son profil avant d'ouvrir l'écran, sinon la réservation partirait sans
