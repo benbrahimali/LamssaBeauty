@@ -76,6 +76,23 @@ class CashRepository {
     return Pilot.fromJson(data);
   }
 
+  /// Ce que le rayon et les promotions ont pesé sur la période (§3.9, §3.10).
+  ///
+  /// Même période que le compte de résultat : les deux se lisent côte à côte,
+  /// et deux périodes différentes rendraient les chiffres incomparables.
+  Future<CatalogStats> catalogStats(
+    String salonId, {
+    DateTime? start,
+    DateTime? end,
+  }) async {
+    final data = await _api.get('/cash/catalog', query: {
+      'salon_id': salonId,
+      if (start != null) 'start': _isoDay(start),
+      if (end != null) 'end': _isoDay(end),
+    }) as Map<String, dynamic>;
+    return CatalogStats.fromJson(data);
+  }
+
   /// Charges fixes du salon, avec leur équivalent mensuel.
   Future<({List<RecurringCharge> charges, double monthlyEquivalent})> charges(
     String salonId, {
@@ -893,4 +910,155 @@ class MonthBalance {
         balance: (json['balance'] as num?)?.toDouble() ?? 0,
         paid: (json['paid'] as num?)?.toDouble() ?? 0,
       );
+}
+
+
+/// Un produit dans le classement des ventes (§3.9).
+class ProductSalesRow {
+  const ProductSalesRow({
+    required this.productId,
+    required this.name,
+    this.units = 0,
+    this.revenue = 0,
+    this.discount = 0,
+    this.sales = 0,
+  });
+
+  final String productId;
+  final String name;
+
+  /// Pièces vendues, toutes ventes confondues.
+  final int units;
+  final double revenue;
+
+  /// Remise concédée, lue sur les ventes et jamais recalculée.
+  final double discount;
+
+  /// Passages en caisse, qui ne se confondent pas avec les pièces : trois
+  /// shampoings en une fois, c'est une vente et trois pièces.
+  final int sales;
+
+  factory ProductSalesRow.fromJson(Map<String, dynamic> json) => ProductSalesRow(
+        productId: json['product_id']?.toString() ?? '',
+        name: json['name']?.toString() ?? '',
+        units: (json['units'] as num?)?.toInt() ?? 0,
+        revenue: (json['revenue'] as num?)?.toDouble() ?? 0,
+        discount: (json['discount'] as num?)?.toDouble() ?? 0,
+        sales: (json['sales'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// Le bilan d'une promotion : ce qu'elle a vendu, ce qu'elle a coûté (§3.10).
+class PromotionResult {
+  const PromotionResult({
+    required this.id,
+    required this.name,
+    this.isProduct = true,
+    this.live = false,
+    this.units = 0,
+    this.revenue = 0,
+    this.discount = 0,
+    this.startsAt,
+    this.endsAt,
+  });
+
+  final String id;
+  final String name;
+  final bool isProduct;
+
+  /// Elle court encore : son bilan n'est pas définitif.
+  final bool live;
+
+  /// Pièces vendues, ou rendez-vous honorés pour une prestation.
+  final int units;
+  final double revenue;
+  final double discount;
+  final DateTime? startsAt;
+  final DateTime? endsAt;
+
+  /// Une remise qui n'a rien vendu est précisément ce qu'il ne faut pas
+  /// reconduire : elle doit se repérer d'un coup d'œil.
+  bool get sterile => units == 0;
+
+  factory PromotionResult.fromJson(Map<String, dynamic> json) => PromotionResult(
+        id: json['id']?.toString() ?? '',
+        name: json['name']?.toString() ?? '',
+        isProduct: json['target']?.toString() != 'service',
+        live: json['live'] == true,
+        units: (json['units'] as num?)?.toInt() ?? 0,
+        revenue: (json['revenue'] as num?)?.toDouble() ?? 0,
+        discount: (json['discount'] as num?)?.toDouble() ?? 0,
+        startsAt: DateTime.tryParse(json['starts_at']?.toString() ?? '')?.toLocal(),
+        endsAt: DateTime.tryParse(json['ends_at']?.toString() ?? '')?.toLocal(),
+      );
+}
+
+/// Rayon et promotions sur une période, pour l'écran « الميزانية » (§3.4).
+class CatalogStats {
+  const CatalogStats({
+    this.productRevenue = 0,
+    this.productUnits = 0,
+    this.productSales = 0,
+    this.productDiscount = 0,
+    this.productsSold = 0,
+    this.top = const [],
+    this.serviceRevenue = 0,
+    this.serviceDiscount = 0,
+    this.bookings = 0,
+    this.discountedBookings = 0,
+    this.promotions = const [],
+  });
+
+  final double productRevenue;
+  final int productUnits;
+  final int productSales;
+  final double productDiscount;
+
+  /// Produits différents vendus. Le classement est tronqué, pas ce chiffre :
+  /// « mes trois produits » et « mes trois meilleurs sur quarante » ne se
+  /// lisent pas pareil.
+  final int productsSold;
+  final List<ProductSalesRow> top;
+
+  final double serviceRevenue;
+  final double serviceDiscount;
+  final int bookings;
+  final int discountedBookings;
+
+  final List<PromotionResult> promotions;
+
+  /// Tout ce que les remises ont concédé sur la période.
+  double get totalDiscount =>
+      double.parse((productDiscount + serviceDiscount).toStringAsFixed(2));
+
+  bool get hasProducts => top.isNotEmpty;
+  bool get hasPromotions => promotions.isNotEmpty;
+
+  /// Rien à montrer : ni rayon, ni remise. La section disparaît plutôt que
+  /// d'afficher une colonne de zéros.
+  bool get isEmpty => !hasProducts && !hasPromotions;
+
+  factory CatalogStats.fromJson(Map<String, dynamic> json) {
+    final produits = Map<String, dynamic>.from(
+        (json['products'] as Map?) ?? const <String, dynamic>{});
+    final services = Map<String, dynamic>.from(
+        (json['services'] as Map?) ?? const <String, dynamic>{});
+    return CatalogStats(
+      productRevenue: (produits['revenue'] as num?)?.toDouble() ?? 0,
+      productUnits: (produits['units'] as num?)?.toInt() ?? 0,
+      productSales: (produits['sales'] as num?)?.toInt() ?? 0,
+      productDiscount: (produits['discount'] as num?)?.toDouble() ?? 0,
+      productsSold: (produits['products_sold'] as num?)?.toInt() ?? 0,
+      top: ((produits['top'] as List?) ?? const [])
+          .map((e) => ProductSalesRow.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(),
+      serviceRevenue: (services['revenue'] as num?)?.toDouble() ?? 0,
+      serviceDiscount: (services['discount'] as num?)?.toDouble() ?? 0,
+      bookings: (services['bookings'] as num?)?.toInt() ?? 0,
+      discountedBookings: (services['discounted_bookings'] as num?)?.toInt() ?? 0,
+      promotions: ((json['promotions'] as List?) ?? const [])
+          .map((e) => PromotionResult.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(),
+    );
+  }
 }

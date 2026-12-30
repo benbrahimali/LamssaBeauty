@@ -44,6 +44,7 @@ from app.services.cash_service import (
     treasury,
 )
 from app.services import cloudinary_service
+from app.services.catalog_stats import catalog_stats
 from app.services.notification_service import notify
 from app.services.storage_service import save_image
 from app.services.report_service import generate_closure_report
@@ -137,6 +138,34 @@ async def salon_pnl(
         debut, fin = local_month_bounds(now.year, now.month)
 
     return await profit_and_loss(salon.id, debut, fin)
+
+
+@router.get("/catalog", summary="Ce que le rayon et les promotions ont pesé")
+async def salon_catalog_stats(
+    salon_id: PydanticObjectId,
+    start: date | None = None,
+    end: date | None = None,
+    user: User = Depends(require_role(Role.OWNER)),
+):
+    """Quels produits se vendent, et ce qu'une promotion a rapporté ou coûté.
+
+    Le compte de résultat dit combien le salon a gagné ; il ne dit pas si une
+    remise a fait vendre ou seulement concédé de la marge. C'est pourtant la
+    seule question qui décide de la reconduire.
+
+    Même période et mêmes bornes que le compte de résultat : les deux écrans se
+    lisent côte à côte, et deux périodes différentes rendraient les chiffres
+    incomparables.
+    """
+    salon = await _my_salon(salon_id, user)
+    now = to_local(utcnow())
+    if start and end:
+        debut, _ = local_day_bounds(start)
+        _, fin = local_day_bounds(end)
+    else:
+        debut, fin = local_month_bounds(now.year, now.month)
+
+    return await catalog_stats(salon.id, debut, fin)
 
 
 @router.get("/pilot", summary="Pilotage : seuil de rentabilité et objectif")

@@ -131,3 +131,25 @@ def test_la_vente_fige_le_nom_et_le_prix():
 
 def test_la_vente_sait_qui_l_a_enregistree():
     assert "sold_by" in ProductSale.model_fields
+
+
+# ── Trace de la remise sur la vente (§3.4, §3.10) ────────────────────────────
+def test_la_vente_garde_le_prix_catalogue_et_la_promotion():
+    """Recalculée après coup, la remise serait fausse : le tarif aura bougé, et
+    une promotion terminée ne se rejoue pas."""
+    from app.models.documents import ProductSale
+
+    assert "base_price" in ProductSale.model_fields
+    assert "promotion_id" in ProductSale.model_fields
+
+
+def test_la_vente_enregistre_la_promotion_qui_a_joue():
+    """Sans ce lien, on ne pourrait pas dire quelle remise a fait quelle
+    vente — seulement qu'une remise a eu lieu quelque part."""
+    import inspect
+
+    from app.api.v1 import products
+
+    source = inspect.getsource(products.sell_product)
+    assert "promotion_id=promo.id if promo is not None else None" in source
+    assert "base_price=round(product.price, 2)" in source

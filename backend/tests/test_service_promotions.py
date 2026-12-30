@@ -89,3 +89,35 @@ def test_le_cout_produit_reste_retenu_malgre_la_remise():
 
     assert r.product_cost == 12
     assert r.staff_share == round((40 - 12) * 0.4, 2)
+
+
+# ── Trace de la remise sur le rendez-vous (§3.4) ─────────────────────────────
+def test_le_rdv_garde_les_deux_prix():
+    """Sans le prix catalogue du même instant, une promotion terminée ne
+    laisserait aucune trace de ce qu'elle a concédé, et le gérant ne saurait
+    pas si elle valait le coup."""
+    from app.models.documents import Booking
+
+    assert "price_total" in Booking.model_fields
+    assert "base_price_total" in Booking.model_fields
+
+
+def test_sans_promotion_les_deux_prix_sont_egaux():
+    """Le prix catalogue ne vaut pas zéro quand il n'y a pas de remise : zéro
+    voudrait dire « rendez-vous gratuit »."""
+    from app.services.catalog_stats import booking_discount
+
+    rdv = SimpleNamespace(price_total=55.0, base_price_total=55.0)
+    assert booking_discount(rdv) == 0.0
+
+
+def test_la_reservation_calcule_les_deux_prix_en_une_fois():
+    """Deux lectures des promotions, entre lesquelles une remise peut
+    commencer, donneraient un prix payé et un prix catalogue incohérents."""
+    import inspect
+
+    from app.services import booking_service
+
+    source = inspect.getsource(booking_service.create_booking)
+    assert "promo_totals" in source
+    assert source.count("promo_totals(") == 1

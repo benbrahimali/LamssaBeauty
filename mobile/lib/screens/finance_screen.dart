@@ -29,6 +29,11 @@ class FinanceScreen extends StatefulWidget {
 
 class _FinanceScreenState extends State<FinanceScreen> {
   Pilot? _pilot;
+
+  /// Rayon et promotions sur la même période. Chargé avec le reste : les deux
+  /// se lisent côte à côte, et une période décalée rendrait les chiffres
+  /// incomparables.
+  CatalogStats? _catalog;
   List<RecurringCharge> _charges = const [];
   double _monthlyCharges = 0;
   bool _loading = true;
@@ -68,6 +73,7 @@ class _FinanceScreenState extends State<FinanceScreen> {
       final results = await Future.wait([
         _repo.pilot(widget.salonId, start: p.start, end: p.end),
         _repo.charges(widget.salonId),
+        _repo.catalogStats(widget.salonId, start: p.start, end: p.end),
       ]);
       if (!mounted) return;
       final charges = results[1] as ({
@@ -77,6 +83,7 @@ class _FinanceScreenState extends State<FinanceScreen> {
       setState(() {
         _pilot = results[0] as Pilot;
         _tipStaffPct = (results[0] as Pilot).tipStaffPct;
+        _catalog = results[2] as CatalogStats;
         _charges = charges.charges;
         _monthlyCharges = charges.monthlyEquivalent;
         _loading = false;
@@ -157,6 +164,7 @@ class _FinanceScreenState extends State<FinanceScreen> {
             const SizedBox(height: 10),
             ...pnl.byCategory.entries.map((e) => _categoryRow(e.key, e.value, pnl)),
           ],
+          ..._buildCatalog(),
           const SizedBox(height: 20),
           _sectionTitle('قواعد الخلاص'),
           const SizedBox(height: 10),
@@ -564,6 +572,127 @@ class _FinanceScreenState extends State<FinanceScreen> {
                 size: fort ? 15 : 13,
                 color: couleur,
                 weight: fort ? FontWeight.w700 : FontWeight.w500)),
+      ]),
+    );
+  }
+
+  /// Le rayon et les promotions (§3.9, §3.10).
+  ///
+  /// Rien ne s'affiche quand il n'y a ni vente de produit ni remise : une
+  /// colonne de zéros n'apprend rien au gérant d'un salon qui ne vend pas de
+  /// produits, et allongerait l'écran pour rien.
+  List<Widget> _buildCatalog() {
+    final stats = _catalog;
+    if (stats == null || stats.isEmpty) return const [];
+
+    return [
+      if (stats.hasProducts) ...[
+        const SizedBox(height: 20),
+        _sectionTitle('المنتجات اللي تبيع'),
+        const SizedBox(height: 4),
+        Text(
+          '${stats.productRevenue.toStringAsFixed(0)} DT · '
+          '${stats.productUnits} قطعة · ${stats.productsSold} منتج',
+          style: AppTextStyle.dmSans(size: 12, color: AppColors.sub),
+        ),
+        const SizedBox(height: 10),
+        ...stats.top.map((ligne) => _productRow(ligne, stats)),
+      ],
+      if (stats.hasPromotions) ...[
+        const SizedBox(height: 20),
+        _sectionTitle('واش عملو العروض'),
+        const SizedBox(height: 4),
+        Text(
+          // Ce que les remises ont concédé : c'est la question qui décide de
+          // reconduire une promotion, ou non.
+          'التخفيضات نقّصت ${stats.totalDiscount.toStringAsFixed(0)} DT '
+          'من الهامش',
+          style: AppTextStyle.dmSans(size: 12, color: AppColors.sub),
+        ),
+        const SizedBox(height: 10),
+        ...stats.promotions.map(_promotionRow),
+      ],
+    ];
+  }
+
+  /// Une ligne du classement des produits, avec sa part du rayon.
+  Widget _productRow(ProductSalesRow ligne, CatalogStats stats) {
+    final part =
+        stats.productRevenue > 0 ? ligne.revenue / stats.productRevenue : 0.0;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(children: [
+        Row(children: [
+          Expanded(
+            child: Text('${ligne.name} · ${ligne.units}×',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyle.dmSans(size: 13)),
+          ),
+          const SizedBox(width: 10),
+          Text('${ligne.revenue.toStringAsFixed(0)} DT',
+              style: AppTextStyle.dmSans(size: 13, weight: FontWeight.w600)),
+        ]),
+        const SizedBox(height: 5),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(3),
+          child: LinearProgressIndicator(
+            value: part.clamp(0.0, 1.0),
+            minHeight: 5,
+            backgroundColor: AppColors.card2,
+            valueColor: const AlwaysStoppedAnimation(AppColors.gold),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  /// Le bilan d'une promotion : ce qu'elle a vendu, ce qu'elle a concédé.
+  ///
+  /// Une remise qui n'a rien vendu est signalée : c'est elle qu'il ne faut pas
+  /// reconduire, et elle se perdrait dans une liste de chiffres.
+  Widget _promotionRow(PromotionResult promo) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(children: [
+        Text(promo.isProduct ? '🧴' : '✂️', style: const TextStyle(fontSize: 18)),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(promo.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyle.dmSans(size: 13, weight: FontWeight.w600)),
+            const SizedBox(height: 3),
+            Text(
+              promo.sterile
+                  ? (promo.live ? 'مازال ما باعش' : 'ما باع شيء')
+                  : '${promo.units}× · تخفيض '
+                      '${promo.discount.toStringAsFixed(0)} DT',
+              style: AppTextStyle.dmSans(
+                size: 11,
+                color: promo.sterile && !promo.live
+                    ? AppColors.red
+                    : AppColors.sub,
+              ),
+            ),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Text('${promo.revenue.toStringAsFixed(0)} DT',
+              style: AppTextStyle.dmSans(
+                  size: 13, weight: FontWeight.w700, color: AppColors.gold)),
+          if (promo.live)
+            Text('جارية',
+                style: AppTextStyle.dmSans(size: 10, color: AppColors.green)),
+        ]),
       ]),
     );
   }

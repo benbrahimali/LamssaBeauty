@@ -23,6 +23,7 @@ from app.models.documents import (
 from app.models.enums import NotificationType, PromotionTarget, Role, StockReason
 from app.schemas.product import ProductCreate, ProductUpdate, SaleCreate, StockAdjust
 from app.services import cloudinary_service
+from app.services.catalog_stats import sale_discount
 from app.services.notification_service import notify
 from app.services.promotion_service import (
     effective_price,
@@ -107,6 +108,10 @@ def _sale_card(sale: ProductSale) -> dict:
         "quantity": sale.quantity,
         "unit_price": round(sale.unit_price, 2),
         "total": round(sale.total, 2),
+        # Zéro sur les ventes d'avant le suivi des remises : on ne devine pas
+        # une promotion qui n'a pas été enregistrée.
+        "discount": sale_discount(sale),
+        "on_promotion": sale.promotion_id is not None,
         "method": sale.method.value,
         "sold_at": sale.sold_at,
     }
@@ -388,7 +393,8 @@ async def sell_product(
     # Le client paie le prix promotionnel s'il y en a un : afficher une remise
     # et encaisser le plein tarif serait une promesse non tenue.
     promos = await live_promotions_for(product.salon_id, PromotionTarget.PRODUCT)
-    prix = effective_price(product.price, promos.get(str(product.id)), utcnow())
+    promo = promos.get(str(product.id))
+    prix = effective_price(product.price, promo, utcnow())
 
     vente = ProductSale(
         salon_id=product.salon_id,
@@ -399,6 +405,12 @@ async def sell_product(
         quantity=body.quantity,
         unit_price=prix,
         total=sale_total(prix, body.quantity),
+        # Le prix catalogue du jour et la promotion qui a joué : seuls eux
+        # diront plus tard ce que la remise a concédé. Recalculée après coup,
+        # la remise serait fausse — le tarif aura bougé, et une promotion
+        # terminée ne se rejoue pas.
+        base_price=round(product.price, 2),
+        promotion_id=promo.id if promo is not None else None,
         method=body.method,
         sold_by=user.id,
     )

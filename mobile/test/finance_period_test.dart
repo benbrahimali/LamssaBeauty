@@ -13,10 +13,26 @@ class _FauxDepot extends CashRepository {
 
   final periodes = <(DateTime?, DateTime?)>[];
 
+  /// Périodes demandées pour le rayon : elles doivent suivre celles du compte
+  /// de résultat, sinon les deux sections ne se compareraient plus.
+  final periodesCatalogue = <(DateTime?, DateTime?)>[];
+
+  CatalogStats catalogue = const CatalogStats();
+
   @override
   Future<Pilot> pilot(String salonId, {DateTime? start, DateTime? end}) async {
     periodes.add((start, end));
     return const Pilot(pnl: Pnl(revenue: 1000, result: 250), target: 3000);
+  }
+
+  @override
+  Future<CatalogStats> catalogStats(
+    String salonId, {
+    DateTime? start,
+    DateTime? end,
+  }) async {
+    periodesCatalogue.add((start, end));
+    return catalogue;
   }
 
   @override

@@ -492,6 +492,13 @@ class ProductSale(Document):
     unit_price: float
     total: float
 
+    #: Prix catalogue au moment de la vente, et promotion appliquée s'il y en
+    #: avait une. Enregistrés plutôt que recalculés : le prix du produit peut
+    #: changer demain, et une promotion finie ne se rejoue pas — sans cette
+    #: trace, on ne saurait plus ce qu'une remise a réellement coûté.
+    base_price: float = 0.0
+    promotion_id: PydanticObjectId | None = None
+
     #: Espèces ou carte. Pas de paiement en ligne : la vente se fait au salon.
     method: PaymentMethod = PaymentMethod.CASH
     sold_by: PydanticObjectId
@@ -535,6 +542,12 @@ class Booking(Document):
 
     # Snapshot du prix au moment de la réservation (les tarifs peuvent bouger)
     price_total: float = 0.0
+
+    # Prix catalogue du même instant, avant promotion. Égal à `price_total`
+    # quand aucune remise ne courait. Sa raison d'être est le rapport : sans
+    # lui, une promotion terminée ne laisserait aucune trace de ce qu'elle a
+    # concédé, et le gérant ne saurait pas si elle valait le coup.
+    base_price_total: float = 0.0
     service_names: list[str] = []
 
     # Identité du client walk-in (pas de compte)

@@ -95,18 +95,34 @@ async def live_promotions_for(
     return {str(p.target_id): p for p in promos}
 
 
-async def promo_total_price(salon_id: PydanticObjectId, services: list) -> float:
-    """Prix d'un rendez-vous, promotions sur les prestations comprises.
+async def promo_totals(salon_id: PydanticObjectId, services: list) -> dict:
+    """Prix d'un rendez-vous, avant et après promotions sur les prestations.
 
     Le total est figé sur le RDV à la réservation : une promotion qui se
     termine entre-temps ne doit pas renchérir un client qui a déjà réservé.
+
+    Les deux chiffres sont rendus, pas seulement le prix payé : le prix
+    catalogue du même instant est ce qui permettra plus tard de dire ce que la
+    remise a concédé. Recalculé après coup, il serait faux — les tarifs
+    bougent, et une promotion finie ne se rejoue pas.
     """
     promos = await live_promotions_for(salon_id, PromotionTarget.SERVICE)
     maintenant = utcnow()
-    return round(
-        sum(effective_price(s.price, promos.get(str(s.id)), maintenant) for s in services),
-        2,
-    )
+    return {
+        "base": round(sum(s.price for s in services), 2),
+        "final": round(
+            sum(
+                effective_price(s.price, promos.get(str(s.id)), maintenant)
+                for s in services
+            ),
+            2,
+        ),
+    }
+
+
+async def promo_total_price(salon_id: PydanticObjectId, services: list) -> float:
+    """Le seul prix payé, pour les appels qui n'ont que faire de la remise."""
+    return (await promo_totals(salon_id, services))["final"]
 
 
 def overlaps(
