@@ -10,13 +10,27 @@ from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, status
 
 from app.core.deps import can_see_salon, get_salon
 from app.core.security import current_user, optional_user, require_role
-from app.core.timeutils import utcnow
-from app.models.documents import Product, Salon, StockMovement, User
+from app.core.timeutils import to_local, utcnow
+from app.models.documents import (
+    CashClosure,
+    Product,
+    ProductSale,
+    Salon,
+    StockMovement,
+    User,
+)
 from app.models.enums import NotificationType, Role, StockReason
-from app.schemas.product import ProductCreate, ProductUpdate, StockAdjust
+from app.schemas.product import ProductCreate, ProductUpdate, SaleCreate, StockAdjust
 from app.services import cloudinary_service
 from app.services.notification_service import notify
-from app.services.stock_service import alert_message, apply_delta, should_alert, stock_state
+from app.services.stock_service import (
+    alert_message,
+    apply_delta,
+    sale_refusal,
+    sale_total,
+    should_alert,
+    stock_state,
+)
 from app.services.storage_service import save_image
 
 router = APIRouter()
@@ -64,6 +78,46 @@ async def _owned_salon(salon_id: PydanticObjectId, user: User) -> Salon:
     if salon.owner_id != user.id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Ce salon ne vous appartient pas")
     return salon
+
+
+def _sale_card(sale: ProductSale) -> dict:
+    return {
+        "id": str(sale.id),
+        "product_id": str(sale.product_id),
+        "product_name": sale.product_name,
+        "quantity": sale.quantity,
+        "unit_price": round(sale.unit_price, 2),
+        "total": round(sale.total, 2),
+        "method": sale.method.value,
+        "sold_at": sale.sold_at,
+    }
+
+
+async def _alert_if_low(product: Product, before: int, user: User) -> None:
+    """Prévient le gérant quand son stock vient de passer sous le seuil.
+
+    Au franchissement seulement, et une fois par jour : sinon chaque vente
+    renverrait la même alerte jusqu'à ce qu'on les ignore toutes.
+    """
+    if not should_alert(
+        before=before,
+        after=product.stock,
+        threshold=product.low_stock_threshold,
+        last_alert=product.low_stock_alerted_at,
+        now=utcnow(),
+    ):
+        return
+
+    titre, corps = alert_message(product.name, product.stock, product.low_stock_threshold)
+    product.low_stock_alerted_at = utcnow()
+    await product.save()
+    await notify(
+        user.id,
+        NotificationType.LOW_STOCK,
+        titre,
+        corps,
+        {"product_id": str(product.id), "salon_id": str(product.salon_id)},
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -200,7 +254,9 @@ async def adjust_stock(
     product = await _owned_product(product_id, user)
     avant = product.stock
     try:
-        apres = apply_delta(avant, body.delta)
+        # Refuse une sortie plus grande que le stock ; la valeur obtenue vient
+        # ensuite de la base, qui fait foi.
+        apply_delta(avant, body.delta)
     except ValueError as erreur:
         raise HTTPException(status.HTTP_409_CONFLICT, str(erreur))
 
@@ -224,26 +280,126 @@ async def adjust_stock(
         created_by=user.id,
     ).insert()
 
-    if should_alert(
-        before=avant,
-        after=product.stock,
-        threshold=product.low_stock_threshold,
-        last_alert=product.low_stock_alerted_at,
-        now=utcnow(),
-    ):
-        titre, corps = alert_message(
-            product.name, product.stock, product.low_stock_threshold
-        )
-        product.low_stock_alerted_at = utcnow()
-        await product.save()
-        await notify(
-            user.id,
-            NotificationType.LOW_STOCK,
-            titre,
-            corps,
-            {"product_id": str(product.id), "salon_id": str(product.salon_id)},
-        )
+    await _alert_if_low(product, avant, user)
     return product_card(product)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Vente au comptoir
+# ─────────────────────────────────────────────────────────────────────────────
+@router.post("/{product_id}/sell", status_code=201, summary="Vendre un produit")
+async def sell_product(
+    product_id: PydanticObjectId,
+    body: SaleCreate,
+    user: User = Depends(require_role(Role.OWNER)),
+):
+    """Enregistre une vente : le stock baisse et l'argent entre dans la caisse.
+
+    Le prix vient du produit, jamais de l'app : un montant envoyé par le client
+    pourrait être n'importe lequel. Le décrément est conditionné au stock
+    disponible, pour que deux ventes simultanées ne vident pas un rayon vide.
+    """
+    product = await _owned_product(product_id, user)
+    cloture = await CashClosure.find_one(
+        CashClosure.salon_id == product.salon_id,
+        CashClosure.day == to_local(utcnow()).date(),
+    )
+    refus = sale_refusal(
+        stock=product.stock, quantity=body.quantity, day_closed=cloture is not None
+    )
+    if refus:
+        raise HTTPException(status.HTTP_409_CONFLICT, refus)
+
+    maj = await Product.find_one(
+        Product.id == product.id, {"stock": {"$gte": body.quantity}}
+    ).update({"$inc": {"stock": -body.quantity}})
+    if maj.modified_count == 0:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Le stock vient de changer — rechargez avant de recommencer.",
+        )
+
+    avant = product.stock
+    product = await Product.get(product.id)
+    vente = ProductSale(
+        salon_id=product.salon_id,
+        product_id=product.id,
+        # Nom et prix figés : la hausse de demain ne réécrit pas la caisse
+        # d'aujourd'hui.
+        product_name=product.name,
+        quantity=body.quantity,
+        unit_price=round(product.price, 2),
+        total=sale_total(product.price, body.quantity),
+        method=body.method,
+        sold_by=user.id,
+    )
+    await vente.insert()
+    await StockMovement(
+        salon_id=product.salon_id,
+        product_id=product.id,
+        delta=-body.quantity,
+        stock_after=product.stock,
+        reason=StockReason.SALE,
+        note=f"vente {vente.total:.2f} DT",
+        created_by=user.id,
+    ).insert()
+
+    await _alert_if_low(product, avant, user)
+    return {"sale": _sale_card(vente), "product": product_card(product)}
+
+
+@router.get("/sales/list", summary="Ventes de produits du salon")
+async def list_sales(
+    salon_id: PydanticObjectId,
+    limit: int = Query(50, ge=1, le=200),
+    user: User = Depends(require_role(Role.OWNER)),
+):
+    salon = await _owned_salon(salon_id, user)
+    ventes = (
+        await ProductSale.find(ProductSale.salon_id == salon.id)
+        .sort("-sold_at")
+        .limit(limit)
+        .to_list()
+    )
+    return [_sale_card(v) for v in ventes]
+
+
+@router.delete("/sales/{sale_id}", summary="Annuler une vente")
+async def cancel_sale(
+    sale_id: PydanticObjectId, user: User = Depends(require_role(Role.OWNER))
+):
+    """Vente saisie par erreur : le produit retourne en rayon et l'argent sort
+    de la caisse. Refusé une fois la journée clôturée, comme un encaissement."""
+    vente = await ProductSale.get(sale_id)
+    if not vente:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Vente introuvable")
+    await _owned_salon(vente.salon_id, user)
+
+    if await CashClosure.find_one(
+        CashClosure.salon_id == vente.salon_id,
+        CashClosure.day == to_local(vente.sold_at).date(),
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Journée clôturée : cette vente est figée dans le rapport.",
+        )
+
+    await Product.find_one(Product.id == vente.product_id).update(
+        {"$inc": {"stock": vente.quantity}}
+    )
+    product = await Product.get(vente.product_id)
+    if product:
+        await StockMovement(
+            salon_id=vente.salon_id,
+            product_id=vente.product_id,
+            delta=vente.quantity,
+            stock_after=product.stock,
+            reason=StockReason.CORRECTION,
+            note="vente annulée",
+            created_by=user.id,
+        ).insert()
+    await vente.delete()
+    return {"cancelled": str(sale_id)}
 
 
 @router.get("/{product_id}/movements", summary="Historique du stock d'un produit")

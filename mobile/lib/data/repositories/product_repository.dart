@@ -87,6 +87,20 @@ class ProductRepository {
     return Product.fromJson(data);
   }
 
+  /// Vend au comptoir : le stock baisse et l'argent entre dans la caisse.
+  /// Le prix vient du serveur, l'app ne l'envoie jamais.
+  Future<Product> sell(
+    String productId, {
+    int quantity = 1,
+    String method = 'cash',
+  }) async {
+    final data = await _api.post('/products/$productId/sell', body: {
+      'quantity': quantity,
+      'method': method,
+    }) as Map<String, dynamic>;
+    return Product.fromJson(Map<String, dynamic>.from(data['product'] as Map));
+  }
+
   Future<List<StockMovement>> movements(String productId) async {
     final data = await _api.get('/products/$productId/movements') as List;
     return data

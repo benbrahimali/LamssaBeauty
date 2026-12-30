@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field, model_validator
 
-from app.models.enums import StockReason
+from app.models.enums import PaymentMethod, StockReason
 
 
 class ProductCreate(BaseModel):
@@ -35,6 +35,13 @@ class ProductUpdate(BaseModel):
         if not self.model_dump(exclude_none=True):
             raise ValueError("Rien à modifier")
         return self
+
+
+class SaleCreate(BaseModel):
+    """Vente au comptoir. Le prix vient du produit, jamais du client : un
+    montant envoyé par l'app pourrait être n'importe lequel."""
+    quantity: int = Field(default=1, ge=1, le=1000)
+    method: PaymentMethod = PaymentMethod.CASH
 
 
 class StockAdjust(BaseModel):

@@ -12,6 +12,7 @@ from app.models.documents import (
     CashClosure,
     CashMovement,
     Expense,
+    ProductSale,
     RecurringCharge,
     Salon,
     StaffMember,
@@ -83,6 +84,33 @@ async def _decorate_staff_names(by_staff: dict[str, dict]) -> dict[str, dict]:
     return by_staff
 
 
+def product_totals(sales: list) -> dict:
+    """Ce que les ventes de produits ont rapporté, par moyen de paiement.
+
+    Le salon garde tout : un shampoing n'est pas une prestation, il ne se
+    partage pas avec le coiffeur. Les compter dans la part équipe ferait payer
+    deux fois un produit que le salon a acheté seul.
+    """
+    cash = round(sum(v.total for v in sales if v.method is PaymentMethod.CASH), 2)
+    card = round(sum(v.total for v in sales if v.method is PaymentMethod.CARD), 2)
+    return {
+        "cash": cash,
+        "card": card,
+        "total": round(cash + card, 2),
+        "count": len(sales),
+    }
+
+
+async def product_sales_between(
+    salon_id: PydanticObjectId, start: datetime, end: datetime
+) -> dict:
+    """Totaux des ventes de produits sur une période."""
+    ventes = await ProductSale.find(
+        {"salon_id": salon_id, "sold_at": {"$gte": start, "$lt": end}}
+    ).to_list()
+    return product_totals(ventes)
+
+
 async def day_summary(salon_id: PydanticObjectId, day: date) -> dict:
     """Caisse agrégée d'une journée : total, part salon, part équipe, cash/carte, par employé."""
     start, end = local_day_bounds(day)
@@ -100,6 +128,24 @@ async def day_summary(salon_id: PydanticObjectId, day: date) -> dict:
         Expense.salon_id == salon_id, Expense.spent_at >= start, Expense.spent_at < end
     ).to_list()
     summary["expenses_total"] = round(sum(e.amount for e in expenses), 2)
+
+    # Les ventes de produits entrent dans la journée : sans elles, le total
+    # encaissé ne correspond pas à l'argent réellement reçu. Elles reviennent
+    # entièrement au salon.
+    produits = await product_sales_between(salon_id, start, end)
+    summary["products_total"] = produits["total"]
+    summary["products_count"] = produits["count"]
+    summary["total"] = round(summary["total"] + produits["total"], 2)
+    summary["salon_total"] = round(summary["salon_total"] + produits["total"], 2)
+    for moyen, montant in (
+        (PaymentMethod.CASH, produits["cash"]),
+        (PaymentMethod.CARD, produits["card"]),
+    ):
+        if montant:
+            summary["by_method"][moyen] = round(
+                summary["by_method"].get(moyen, 0.0) + montant, 2
+            )
+
     summary["net_salon"] = round(summary["salon_total"] - summary["expenses_total"], 2)
 
     pending = await Advance.find(
@@ -309,6 +355,12 @@ async def treasury(salon_id: PydanticObjectId, day: date) -> dict:
         sum(p.amount for p in versements if p.paid_from == PaymentSource.BANK), 2
     )
 
+    # Un shampoing payé en espèces remplit le tiroir autant qu'une coupe :
+    # l'oublier ferait apparaître un écart à chaque comptage du soir.
+    produits = await product_sales_between(salon_id, start, end)
+    cash_in = round(cash_in + produits["cash"], 2)
+    card_total = round(card_total + produits["card"], 2)
+
     reporte = await carried_float(salon_id, day)
     declare = await declared_float(salon_id, day)
     ouverture = round(declare.amount, 2) if declare is not None else reporte
@@ -331,6 +383,10 @@ async def treasury(salon_id: PydanticObjectId, day: date) -> dict:
         "opening_gap": float_gap(declare.amount if declare else None, reporte),
         "opening_movement_id": str(declare.id) if declare else None,
         "cash_in": cash_in,
+        # Déjà compris dans `cash_in` et `card_total` : affiché à part pour que
+        # le gérant retrouve ce que le rayon a rapporté.
+        "products_cash": produits["cash"],
+        "products_card": produits["card"],
         "deposits": deposits,
         "cash_expenses": cash_expenses,
         "cash_advances": cash_advances,
@@ -429,6 +485,20 @@ async def close_day(
             f"Prélèvement de {withdrawal:.2f} DT impossible : "
             f"la caisse ne contient que {en_caisse:.2f} DT",
         )
+
+    # Le rapport doit porter tout ce qui est entré, ventes de produits
+    # comprises : il est remis au gérant comme pièce comptable.
+    produits = await product_sales_between(salon.id, start, end)
+    summary["total"] = round(summary["total"] + produits["total"], 2)
+    summary["salon_total"] = round(summary["salon_total"] + produits["total"], 2)
+    for moyen, montant in (
+        (PaymentMethod.CASH, produits["cash"]),
+        (PaymentMethod.CARD, produits["card"]),
+    ):
+        if montant:
+            summary["by_method"][moyen] = round(
+                summary["by_method"].get(moyen, 0.0) + montant, 2
+            )
 
     closure = CashClosure(
         salon_id=salon.id,
@@ -561,7 +631,11 @@ async def profit_and_loss(
 
     jours = max((end - start).total_seconds() / 86400, 0.0)
 
-    revenus = round(sum(t.amount for t in txs), 2)
+    # Les produits vendus sont du chiffre d'affaires, et rien n'en part à
+    # l'équipe : la marge du salon s'en trouve meilleure que sur une coupe.
+    produits = await product_sales_between(salon_id, start, end)
+
+    revenus = round(sum(t.amount for t in txs) + produits["total"], 2)
     part_equipe = round(sum(t.staff_share for t in txs), 2)
     pourboires = round(sum(t.tip for t in txs), 2)
     # Un salon qui met les pourboires en commun les encaisse réellement : les
@@ -612,6 +686,10 @@ async def profit_and_loss(
         "by_category": dict(sorted(par_categorie.items(), key=lambda kv: -kv[1])),
         "charges": lignes_charges,
         "transaction_count": len(txs),
+        # Déjà compris dans le chiffre d'affaires : isolé pour que le gérant
+        # voie ce que le rayon pèse dans son résultat.
+        "products_revenue": produits["total"],
+        "products_count": produits["count"],
     }
 
 

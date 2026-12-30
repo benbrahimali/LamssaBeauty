@@ -20,6 +20,7 @@ import '../widgets/common_widgets.dart';
 import '../widgets/product_card.dart';
 import '../widgets/product_edit_sheet.dart';
 import '../widgets/prompt_dialog.dart';
+import '../widgets/sell_product_sheet.dart';
 import '../widgets/stock_sheet.dart';
 import '../widgets/reviews_moderation_sheet.dart';
 import '../widgets/team_ranking_sheet.dart';
@@ -714,11 +715,24 @@ class _ManageSalonScreenState extends State<ManageSalonScreen> {
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Text(formatDt(produit.price),
                   style: AppTextStyle.playfair(size: 15, color: AppColors.gold)),
+              // Boutons resserrés : vendre, stock et le menu tiennent en bout
+              // de ligne sur un téléphone ordinaire.
+              if (produit.sellable)
+                IconButton(
+                  tooltip: 'بيع',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                  onPressed: () => _sellProduct(produit),
+                  icon: const Icon(Icons.point_of_sale_rounded,
+                      size: 18, color: AppColors.gold),
+                ),
               IconButton(
                 tooltip: 'المخزون',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
                 onPressed: () => _openStock(produit),
                 icon: const Icon(Icons.inventory_2_outlined,
                     size: 18, color: AppColors.sub),
@@ -738,6 +752,11 @@ class _ManageSalonScreenState extends State<ManageSalonScreen> {
     await ProductEditSheet.show(context,
         salonId: widget.salonId, product: produit);
     if (mounted) await _load();
+  }
+
+  Future<void> _sellProduct(Product produit) async {
+    final vendu = await SellProductSheet.show(context, produit);
+    if (vendu && mounted) await _load();
   }
 
   Future<void> _openStock(Product produit) async {

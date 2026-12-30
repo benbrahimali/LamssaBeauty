@@ -73,6 +73,29 @@ def should_alert(
     return True
 
 
+def sale_total(unit_price: float, quantity: int) -> float:
+    """Montant d'une vente. Le prix est figé à l'instant de la vente : la
+    hausse de demain ne doit pas réécrire la caisse d'hier."""
+    return round(unit_price * quantity, 2)
+
+
+def sale_refusal(*, stock: int, quantity: int, day_closed: bool) -> str | None:
+    """Pourquoi une vente est refusée — None si elle peut se faire.
+
+    On ne vend pas ce qu'on n'a pas : c'est la raison d'être du stock. Et une
+    journée clôturée est arrêtée, comme pour la caisse.
+    """
+    if day_closed:
+        return "La journée est clôturée : enregistrez cette vente demain."
+    if quantity <= 0:
+        return "La quantité vendue doit être d'au moins un."
+    if stock <= 0:
+        return "Ce produit est en rupture de stock."
+    if quantity > stock:
+        return f"Il ne reste que {stock} en stock."
+    return None
+
+
 def alert_message(name: str, stock: int, threshold: int) -> tuple[str, str]:
     """Titre et corps de l'alerte, selon que le produit est bas ou épuisé."""
     if stock_state(stock, threshold) is StockState.OUT_OF_STOCK:

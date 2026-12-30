@@ -6,7 +6,7 @@ loyer payé — c'est exactement ce que ces tests protègent.
 """
 import pytest
 
-from app.models.enums import ChargePeriod
+from app.models.enums import ChargePeriod, PaymentMethod
 from app.services.cash_service import DAYS_PER_MONTH, DAYS_PER_YEAR, daily_cost
 
 
@@ -90,10 +90,19 @@ class FakeCharge:
 
 
 @dataclass
+class FakeSale:
+    """Vente de produit : le salon garde tout, rien ne part à l'équipe."""
+
+    total: float
+    method: PaymentMethod = PaymentMethod.CASH
+
+
+@dataclass
 class Donnees:
     txs: list = field(default_factory=list)
     expenses: list = field(default_factory=list)
     charges: list = field(default_factory=list)
+    sales: list = field(default_factory=list)
 
 
 @pytest.fixture
@@ -111,6 +120,9 @@ def donnees(monkeypatch):
     monkeypatch.setattr(cash_service.Expense, "find", lambda *a, **k: Requete(d.expenses))
     monkeypatch.setattr(
         cash_service.RecurringCharge, "find", lambda *a, **k: Requete(d.charges)
+    )
+    monkeypatch.setattr(
+        cash_service.ProductSale, "find", lambda *a, **k: Requete(d.sales)
     )
     return d
 

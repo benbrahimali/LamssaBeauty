@@ -406,6 +406,33 @@ class StockMovement(Document):
         ]
 
 
+class ProductSale(Document):
+    """Produit vendu au comptoir (§3.9).
+
+    Distincte d'une `Transaction`, qui est toujours adossée à un rendez-vous :
+    un client peut acheter un shampoing sans prestation. Le nom et le prix
+    sont figés, pour que la hausse de demain ne réécrive pas la caisse d'hier.
+    """
+    salon_id: PydanticObjectId
+    product_id: PydanticObjectId
+    product_name: str
+    quantity: int
+    unit_price: float
+    total: float
+
+    #: Espèces ou carte. Pas de paiement en ligne : la vente se fait au salon.
+    method: PaymentMethod = PaymentMethod.CASH
+    sold_by: PydanticObjectId
+    sold_at: datetime = Field(default_factory=utcnow)
+
+    class Settings:
+        name = "product_sales"
+        indexes = [
+            IndexModel([("salon_id", pymongo.ASCENDING), ("sold_at", pymongo.ASCENDING)]),
+            IndexModel([("product_id", pymongo.ASCENDING), ("sold_at", pymongo.DESCENDING)]),
+        ]
+
+
 class TimeOff(Document):
     """Congé / absence d'un coiffeur — bloque automatiquement ses créneaux (§3.5)."""
     salon_id: PydanticObjectId
@@ -829,4 +856,5 @@ ALL_DOCUMENTS = [
     StaffPayout,
     Product,
     StockMovement,
+    ProductSale,
 ]
