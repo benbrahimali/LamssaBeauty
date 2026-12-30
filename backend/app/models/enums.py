@@ -136,6 +136,12 @@ class StockState(str, Enum):
     OUT_OF_STOCK = "out_of_stock"
 
 
+class PromotionTarget(str, Enum):
+    """Ce sur quoi porte une promotion (§3.10)."""
+    PRODUCT = "product"
+    SERVICE = "service"
+
+
 class StockReason(str, Enum):
     """Pourquoi le stock a bougé (§3.9).
 

@@ -704,6 +704,8 @@ class _ManageSalonScreenState extends State<ManageSalonScreen> {
                     const SizedBox(height: 5),
                     Wrap(spacing: 8, runSpacing: 4, children: [
                       StockBadge(state: produit.stockState, compact: true),
+                      if (produit.onPromotion)
+                        PromoBadge(savingsPct: produit.savingsPct),
                       Text('${produit.stock} في المخزون',
                           style: AppTextStyle.dmSans(
                               size: 11, color: AppColors.sub)),
@@ -716,7 +718,7 @@ class _ManageSalonScreenState extends State<ManageSalonScreen> {
                 ),
               ),
               const SizedBox(width: 6),
-              Text(formatDt(produit.price),
+              Text(formatDt(produit.finalPrice),
                   style: AppTextStyle.playfair(size: 15, color: AppColors.gold)),
               // Boutons resserrés : vendre, stock et le menu tiennent en bout
               // de ligne sur un téléphone ordinaire.

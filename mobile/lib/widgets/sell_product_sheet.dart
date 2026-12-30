@@ -38,7 +38,9 @@ class _SellProductSheetState extends State<SellProductSheet> {
   String _method = 'cash';
   bool _saving = false;
 
-  double get _total => widget.product.price * _quantite;
+  /// Le prix promotionnel s'il y en a un : c'est celui que le serveur
+  /// encaissera, l'afficher autrement tromperait le gérant.
+  double get _total => widget.product.finalPrice * _quantite;
 
   /// On ne vend jamais plus que le rayon : le serveur refuserait, autant
   /// l'empêcher avant la saisie.
@@ -87,7 +89,11 @@ class _SellProductSheetState extends State<SellProductSheet> {
             overflow: TextOverflow.ellipsis,
             style: AppTextStyle.dmSans(size: 12, color: AppColors.sub)),
         const SizedBox(height: 6),
-        StockBadge(state: widget.product.stockState, compact: true),
+        Wrap(spacing: 6, alignment: WrapAlignment.center, children: [
+          StockBadge(state: widget.product.stockState, compact: true),
+          if (widget.product.onPromotion)
+            PromoBadge(savingsPct: widget.product.savingsPct),
+        ]),
         const SizedBox(height: 18),
         Row(mainAxisAlignment: MainAxisAlignment.center, children: [
           _rond(Icons.remove_rounded, _quantite > 1,

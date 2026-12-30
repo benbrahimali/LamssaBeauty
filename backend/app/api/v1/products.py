@@ -19,10 +19,12 @@ from app.models.documents import (
     StockMovement,
     User,
 )
-from app.models.enums import NotificationType, Role, StockReason
+from app.api.v1.promotions import live_promotions_for
+from app.models.enums import NotificationType, PromotionTarget, Role, StockReason
 from app.schemas.product import ProductCreate, ProductUpdate, SaleCreate, StockAdjust
 from app.services import cloudinary_service
 from app.services.notification_service import notify
+from app.services.promotion_service import effective_price, savings_pct
 from app.services.stock_service import (
     alert_message,
     apply_delta,
@@ -39,13 +41,17 @@ router = APIRouter()
 MAX_PRODUCT_PHOTOS = 5
 
 
-def product_card(product: Product) -> dict:
+def product_card(product: Product, promo=None) -> dict:
     """Le produit tel que l'app l'affiche.
 
     `stock_state` est calculé et jamais stocké : un drapeau « disponible »
     saisi à la main ment dès la première vente oubliée. Le stock lui-même
     n'intéresse que le salon — l'app publique n'en montre que l'état.
+
+    `price` reste le prix catalogue et `final_price` celui que le client paie :
+    afficher les deux est tout l'intérêt d'une promotion.
     """
+    final = effective_price(product.price, promo, utcnow())
     return {
         "id": str(product.id),
         "salon_id": str(product.salon_id),
@@ -59,6 +65,10 @@ def product_card(product: Product) -> dict:
         "low_stock_threshold": product.low_stock_threshold,
         "stock_state": stock_state(product.stock, product.low_stock_threshold).value,
         "active": product.active,
+        "final_price": final,
+        "on_promotion": final < round(product.price, 2),
+        "savings_pct": savings_pct(product.price, final),
+        "promotion_ends_at": promo.ends_at if final < round(product.price, 2) else None,
     }
 
 
@@ -144,7 +154,8 @@ async def list_products(
         query["active"] = True
 
     produits = await Product.find(query).sort("-created_at").to_list()
-    return [product_card(p) for p in produits]
+    promos = await live_promotions_for(salon_id, PromotionTarget.PRODUCT)
+    return [product_card(p, promos.get(str(p.id))) for p in produits]
 
 
 @router.post("", status_code=201, summary="Ajouter un produit")
@@ -321,6 +332,12 @@ async def sell_product(
 
     avant = product.stock
     product = await Product.get(product.id)
+
+    # Le client paie le prix promotionnel s'il y en a un : afficher une remise
+    # et encaisser le plein tarif serait une promesse non tenue.
+    promos = await live_promotions_for(product.salon_id, PromotionTarget.PRODUCT)
+    prix = effective_price(product.price, promos.get(str(product.id)), utcnow())
+
     vente = ProductSale(
         salon_id=product.salon_id,
         product_id=product.id,
@@ -328,8 +345,8 @@ async def sell_product(
         # d'aujourd'hui.
         product_name=product.name,
         quantity=body.quantity,
-        unit_price=round(product.price, 2),
-        total=sale_total(product.price, body.quantity),
+        unit_price=prix,
+        total=sale_total(prix, body.quantity),
         method=body.method,
         sold_by=user.id,
     )

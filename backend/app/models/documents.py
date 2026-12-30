@@ -21,6 +21,7 @@ from app.models.enums import (
     Role,
     SalonStatus,
     SalonType,
+    PromotionTarget,
     SalonVerification,
     StockReason,
     SubscriptionStatus,
@@ -403,6 +404,37 @@ class StockMovement(Document):
         indexes = [
             IndexModel([("product_id", pymongo.ASCENDING), ("created_at", pymongo.DESCENDING)]),
             IndexModel([("salon_id", pymongo.ASCENDING), ("created_at", pymongo.DESCENDING)]),
+        ]
+
+
+class Promotion(Document):
+    """Remise à durée limitée sur un produit ou une prestation (§3.10).
+
+    Elle ne s'« active » pas : elle vaut si l'instant présent tombe dans sa
+    période. Sur un hébergement sans worker permanent, une promotion pilotée
+    par une tâche de fond resterait affichée après sa date de fin.
+    """
+    salon_id: PydanticObjectId
+    target: PromotionTarget
+    target_id: PydanticObjectId
+
+    #: Deux façons de dire la remise. Le prix promis l'emporte quand les deux
+    #: sont là : c'est le chiffre que le gérant a écrit.
+    discount_pct: float | None = None
+    promo_price: float | None = None
+
+    starts_at: datetime
+    ends_at: datetime
+
+    #: Annulée avant terme par le gérant. La période, elle, ne se contourne pas.
+    active: bool = True
+    created_at: datetime = Field(default_factory=utcnow)
+
+    class Settings:
+        name = "promotions"
+        indexes = [
+            IndexModel([("salon_id", pymongo.ASCENDING), ("ends_at", pymongo.DESCENDING)]),
+            IndexModel([("target_id", pymongo.ASCENDING), ("active", pymongo.ASCENDING)]),
         ]
 
 
@@ -857,4 +889,5 @@ ALL_DOCUMENTS = [
     Product,
     StockMovement,
     ProductSale,
+    Promotion,
 ]

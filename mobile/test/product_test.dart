@@ -57,6 +57,59 @@ void main() {
     });
   });
 
+  group('Promotion', () {
+    test('le produit porte le prix remisé et l’économie', () {
+      final p = Product.fromJson(const {
+        'id': 'p1',
+        'name': 'Shampoing',
+        'price': 35,
+        'final_price': 25,
+        'on_promotion': true,
+        'savings_pct': 28.6,
+      });
+
+      expect(p.price, 35, reason: 'le prix barré reste visible');
+      expect(p.finalPrice, 25);
+      expect(p.onPromotion, isTrue);
+    });
+
+    test('sans promotion, le client paie le prix catalogue', () {
+      final p = Product.fromJson(const {'id': 'p1', 'name': 'Cire', 'price': 18});
+      expect(p.finalPrice, 18);
+      expect(p.onPromotion, isFalse);
+    });
+
+    testWidgets('la carte montre les deux prix et le badge', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 400,
+                child: ProductCard(
+                  product: Product.fromJson(const {
+                    'id': 'p1',
+                    'name': 'Shampoing',
+                    'price': 35,
+                    'final_price': 25,
+                    'on_promotion': true,
+                    'savings_pct': 28.6,
+                  }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+
+      expect(find.text('25 DT'), findsOneWidget);
+      expect(find.text('35 DT'), findsOneWidget, reason: 'le prix barré');
+      expect(find.text('🔥 -29 %'), findsOneWidget);
+    });
+  });
+
   group('Mouvements de stock', () {
     test('une entrée et une sortie se distinguent', () {
       final entree = StockMovement.fromJson(

@@ -40,7 +40,10 @@ class Product {
     this.lowStockThreshold = 0,
     this.stockState = StockState.inStock,
     this.active = true,
-  });
+    double? finalPrice,
+    this.onPromotion = false,
+    this.savingsPct = 0,
+  }) : finalPrice = finalPrice ?? price;
 
   final String id;
   final String salonId;
@@ -57,6 +60,12 @@ class Product {
   final int lowStockThreshold;
   final StockState stockState;
   final bool active;
+
+  /// Ce que le client paie réellement, promotion comprise. Calculé par le
+  /// serveur : l'app ne refait jamais le prix.
+  final double finalPrice;
+  final bool onPromotion;
+  final double savingsPct;
 
   /// Le nom à afficher : l'arabe s'il est renseigné, sinon le nom saisi.
   String get title => nameAr.trim().isNotEmpty ? nameAr : name;
@@ -78,6 +87,9 @@ class Product {
         lowStockThreshold: (json['low_stock_threshold'] as num?)?.toInt() ?? 0,
         stockState: StockStateExt.parse(json['stock_state']?.toString()),
         active: json['active'] != false,
+        finalPrice: (json['final_price'] as num?)?.toDouble(),
+        onPromotion: json['on_promotion'] == true,
+        savingsPct: (json['savings_pct'] as num?)?.toDouble() ?? 0,
       );
 }
 

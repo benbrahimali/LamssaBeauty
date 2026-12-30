@@ -40,6 +40,34 @@ class StockBadge extends StatelessWidget {
   }
 }
 
+/// Badge « promotion » (§3.10).
+///
+/// Le pourcentage plutôt que le mot seul : « -30 % » dit tout de suite si la
+/// remise vaut le déplacement.
+class PromoBadge extends StatelessWidget {
+  const PromoBadge({super.key, required this.savingsPct});
+
+  final double savingsPct;
+
+  @override
+  Widget build(BuildContext context) {
+    final arrondi = savingsPct.round();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppColors.pink.withValues(alpha: 0.18),
+        borderRadius: BorderRadius.circular(50),
+        border: Border.all(color: AppColors.pink.withValues(alpha: 0.4)),
+      ),
+      child: Text(
+        arrondi > 0 ? '🔥 -$arrondi %' : '🔥 تخفيض',
+        style:
+            AppTextStyle.dmSans(size: 10, weight: FontWeight.w700, color: AppColors.pink),
+      ),
+    );
+  }
+}
+
 /// La photo d'un produit, ou un repli lisible quand il n'y en a pas.
 class ProductThumb extends StatelessWidget {
   const ProductThumb({super.key, required this.product, this.size = 64});
@@ -116,13 +144,25 @@ class ProductCard extends StatelessWidget {
                         style: AppTextStyle.dmSans(size: 11, color: AppColors.sub)),
                   ],
                   const SizedBox(height: 6),
-                  StockBadge(state: product.stockState, compact: true),
+                  Wrap(spacing: 6, runSpacing: 4, children: [
+                    StockBadge(state: product.stockState, compact: true),
+                    if (product.onPromotion)
+                      PromoBadge(savingsPct: product.savingsPct),
+                  ]),
                 ],
               ),
             ),
             const SizedBox(width: 10),
-            Text(formatDt(product.price),
-                style: AppTextStyle.playfair(size: 16, color: AppColors.gold)),
+            // En promotion, les deux prix sont montrés : la remise ne se voit
+            // que par rapport au prix de départ.
+            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              if (product.onPromotion)
+                Text(formatDt(product.price),
+                    style: AppTextStyle.dmSans(size: 11, color: AppColors.sub)
+                        .copyWith(decoration: TextDecoration.lineThrough)),
+              Text(formatDt(product.finalPrice),
+                  style: AppTextStyle.playfair(size: 16, color: AppColors.gold)),
+            ]),
           ]),
         ),
       ),
