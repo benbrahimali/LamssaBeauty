@@ -64,6 +64,11 @@ class _PromotionEditSheetState extends State<PromotionEditSheet> {
 
   late DateTime _debut = DateTime.now();
   late DateTime _fin = DateTime.now().add(const Duration(days: 7));
+
+  /// Prévenir les clients déjà venus au salon. Coché par défaut : une remise
+  /// se fait pour qu'elle se sache. Décochable, pour écouler un fond de rayon
+  /// sans réveiller tout le fichier client.
+  bool _annoncer = true;
   bool _saving = false;
 
   @override
@@ -121,6 +126,7 @@ class _PromotionEditSheetState extends State<PromotionEditSheet> {
             endsAt: _fin,
             discountPct: _enPourcentage ? saisie : null,
             promoPrice: _enPourcentage ? null : saisie,
+            announce: _annoncer,
           );
     } on ApiException catch (e) {
       // Chevauchement avec une autre promotion, par exemple : le serveur
@@ -207,6 +213,8 @@ class _PromotionEditSheetState extends State<PromotionEditSheet> {
             _periode(),
             const SizedBox(height: 14),
             _apercuPrix(),
+            const SizedBox(height: 14),
+            _annonce(),
             const SizedBox(height: 18),
             SizedBox(
               width: double.infinity,
@@ -378,6 +386,46 @@ class _PromotionEditSheetState extends State<PromotionEditSheet> {
           Expanded(
             child: Text('${jour(_debut)} → ${jour(_fin)}',
                 style: AppTextStyle.dmSans(size: 13, weight: FontWeight.w600)),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  /// Prévenir les clients, ou non (§3.7).
+  ///
+  /// L'annonce part quand la remise commence, pas à la création : une promotion
+  /// programmée pour vendredi n'envoie rien aujourd'hui.
+  Widget _annonce() {
+    return GestureDetector(
+      onTap: () => setState(() => _annoncer = !_annoncer),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppColors.card2,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(children: [
+          Icon(
+            _annoncer
+                ? Icons.check_box_rounded
+                : Icons.check_box_outline_blank_rounded,
+            size: 20,
+            color: _annoncer ? AppColors.gold : AppColors.sub,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('🔔 عرّف الزبائن',
+                    style:
+                        AppTextStyle.dmSans(size: 13, weight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                Text('الزبائن اللي جاو للصالون يوصلهم إشعار كي يبدا العرض',
+                    style: AppTextStyle.dmSans(size: 11, color: AppColors.sub)),
+              ],
+            ),
           ),
         ]),
       ),

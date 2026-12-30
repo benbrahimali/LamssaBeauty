@@ -221,6 +221,16 @@ class _PromotionsScreenState extends State<PromotionsScreen> {
               const SizedBox(height: 4),
               Text(_periode(promo),
                   style: AppTextStyle.dmSans(size: 11, color: AppColors.sub)),
+              // Le gérant doit savoir si ses clients ont été prévenus : sans
+              // ça, il attendrait un effet d'une annonce qu'il avait décochée.
+              Text(
+                promo.announced
+                    ? '🔔 الزبائن تعرّفو'
+                    : promo.announce
+                        ? '🔔 باش يتعرّفو كي يبدا'
+                        : '🔕 بلا إشعار',
+                style: AppTextStyle.dmSans(size: 10, color: AppColors.sub),
+              ),
               if (promo.basePrice != null && promo.finalPrice != null) ...[
                 const SizedBox(height: 4),
                 Wrap(spacing: 6, children: [

@@ -81,10 +81,15 @@ class AuthRepository {
   Future<AppUser> removeAvatar() async => AppUser.fromJson(
       await _api.delete('/auth/me/avatar') as Map<String, dynamic>);
 
-  Future<void> updateProfile({String? name, String? locale}) async {
+  Future<void> updateProfile({
+    String? name,
+    String? locale,
+    bool? notifyPromotions,
+  }) async {
     await _api.patch('/auth/me', body: {
       if (name != null) 'name': name,
       if (locale != null) 'locale': locale,
+      if (notifyPromotions != null) 'notify_promotions': notifyPromotions,
     });
   }
 

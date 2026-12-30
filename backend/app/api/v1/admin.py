@@ -22,6 +22,7 @@ from app.models.documents import (
     PortfolioItem,
     Product,
     ProductSale,
+    Promotion,
     RecurringCharge,
     Reel,
     Review,
@@ -263,8 +264,19 @@ async def delete_salon(salon_id: PydanticObjectId, _: User = Depends(require_adm
     equipe = (
         await StaffMember.find(StaffMember.salon_id == salon.id).delete()
     ).deleted_count
+    # Les promotions visent un produit ou une prestation : sans ce nettoyage,
+    # celles posées sur les prestations qu'on vient d'effacer resteraient en
+    # base à viser un article disparu.
+    promotions = (
+        await Promotion.find(Promotion.salon_id == salon.id).delete()
+    ).deleted_count
     await salon.delete()
-    return {"removed": str(salon_id), "services": services, "staff": equipe}
+    return {
+        "removed": str(salon_id),
+        "services": services,
+        "staff": equipe,
+        "promotions": promotions,
+    }
 
 
 # ─────────────────────────────────────────────────────────────────────────────

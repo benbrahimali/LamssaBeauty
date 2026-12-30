@@ -64,3 +64,27 @@ def test_une_cle_par_jour_local():
 
     assert cle_cloture(soir) == cle_cloture(plus_tard)
     assert cle_cloture(soir) != cle_cloture(lendemain)
+
+
+# ── Les annonces de promotions passent par le cron ───────────────────────────
+def test_les_annonces_de_promotions_sont_branchees_sur_le_cron():
+    """Hors de la requête du gérant : un salon à plusieurs centaines de clients
+    la ferait expirer, et un échec en route laisserait la promotion créée sans
+    que personne ne l'apprenne."""
+    import inspect
+
+    from app.api.v1 import internal
+
+    source = inspect.getsource(internal.run_cron)
+    assert "_announce_promotions()" in source
+    assert "_close_promotions()" in source
+
+
+def test_le_beat_celery_lance_les_memes_taches():
+    """Celery et la route doivent faire exactement le même travail : sinon un
+    déploiement avec worker et un sans ne se comportent pas pareil."""
+    from app.workers.celery_app import celery_app
+
+    taches = {t["task"] for t in celery_app.conf.beat_schedule.values()}
+    assert "lamssa.announce_promotions" in taches
+    assert "lamssa.close_promotions" in taches

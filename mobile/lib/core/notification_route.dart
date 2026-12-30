@@ -23,6 +23,12 @@ enum NotificationTarget {
   /// Fil des réalisations.
   trending,
 
+  /// La fiche d'un salon, désignée par `salon_id` dans la notification.
+  salon,
+
+  /// Le rayon du gérant : stock et promotions de son propre salon.
+  myProducts,
+
   /// Rien de mieux à proposer : on reste sur la liste.
   none,
 }
@@ -64,6 +70,20 @@ NotificationTarget targetFor(String type, AppRole role) {
 
     case 'new_portfolio':
       return NotificationTarget.trending;
+
+    case 'new_promotion':
+    case 'back_in_stock':
+      // La remise et le réassort sont dans un salon précis. Un gérant peut en
+      // recevoir aussi : il est client ailleurs, et c'est la même fiche.
+      return NotificationTarget.salon;
+
+    case 'low_stock':
+    case 'promotion_ended':
+      // Adressées au gérant, et à lui seul : « il n'en reste que 2 » sans
+      // pouvoir réapprovisionner serait une impasse.
+      return role == AppRole.owner
+          ? NotificationTarget.myProducts
+          : NotificationTarget.none;
 
     default:
       // Type inconnu — un serveur plus récent, par exemple. Mieux vaut ne

@@ -182,9 +182,17 @@ class AuthController extends ChangeNotifier {
   /// Met à jour le profil (nom, langue) et recharge le contexte.
   ///
   /// Renvoie le message d'erreur, ou null si tout s'est bien passé.
-  Future<String?> updateProfile({String? name, String? locale}) async {
+  Future<String?> updateProfile({
+    String? name,
+    String? locale,
+    bool? notifyPromotions,
+  }) async {
     try {
-      await _repo.updateProfile(name: name, locale: locale);
+      await _repo.updateProfile(
+        name: name,
+        locale: locale,
+        notifyPromotions: notifyPromotions,
+      );
       // On relit plutôt que de patcher l'objet local : le serveur normalise
       // (nom vide, locale inconnue) et reste la source de vérité.
       await refreshContext();
@@ -210,6 +218,12 @@ class AuthController extends ChangeNotifier {
       return e.message;
     }
   }
+
+  /// Coupe ou rétablit les annonces de promotions (§3.10).
+  ///
+  /// Renvoie le message d'erreur, ou null si tout s'est bien passé.
+  Future<String?> setNotifyPromotions(bool value) =>
+      updateProfile(notifyPromotions: value);
 
   /// Photo de profil réservée aux coiffeurs et aux gérants — ceux qu'on voit
   /// dans les cartes. Le serveur refuse les autres : ce test évite seulement

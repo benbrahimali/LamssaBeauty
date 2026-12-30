@@ -107,3 +107,21 @@ def alert_message(name: str, stock: int, threshold: int) -> tuple[str, str]:
         "Stock bientôt épuisé",
         f"« {name} » : il n'en reste que {stock}.",
     )
+
+
+def back_in_stock(before: int, after: int) -> bool:
+    """Le produit vient-il de repasser de la rupture à la disponibilité ?
+
+    Au franchissement seulement. Un réassort de 3 à 10 n'intéresse personne :
+    le produit était déjà achetable, et prévenir ferait de l'avis d'attente une
+    newsletter.
+    """
+    return before <= 0 < after
+
+
+def restock_message(name: str, salon_name: str) -> tuple[str, str]:
+    """Titre et corps du « c'est revenu », pour le client qui l'attendait."""
+    return (
+        "De retour en stock",
+        f"« {name} » est de nouveau disponible chez {salon_name}.",
+    )

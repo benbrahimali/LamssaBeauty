@@ -19,6 +19,11 @@ class PromotionCreate(BaseModel):
     starts_at: datetime
     ends_at: datetime
 
+    #: Prévenir les clients déjà venus au salon, quand la remise commence.
+    #: Décochable : un fond de rayon qu'on solde n'a pas à réveiller tout le
+    #: fichier client.
+    announce: bool = True
+
     @model_validator(mode="after")
     def _remise_claire(self):
         if (self.discount_pct is None) == (self.promo_price is None):
@@ -38,6 +43,10 @@ class PromotionUpdate(BaseModel):
     starts_at: datetime | None = None
     ends_at: datetime | None = None
     active: bool | None = None
+
+    #: Se coupe tant que l'annonce n'est pas partie ; une fois envoyée, la
+    #: décocher ne rappellerait pas les notifications déjà reçues.
+    announce: bool | None = None
 
     @model_validator(mode="after")
     def _au_moins_un_champ(self):

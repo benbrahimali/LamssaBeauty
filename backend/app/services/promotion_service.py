@@ -119,3 +119,96 @@ def overlaps(
     à la place du gérant.
     """
     return starts_at < other_end and other_start < ends_at
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Annonce aux clients (§3.7, §3.10)
+# ─────────────────────────────────────────────────────────────────────────────
+def announce_due(promo, now: datetime) -> bool:
+    """Faut-il annoncer cette promotion maintenant ?
+
+    Au moment où elle commence réellement, pas à sa création : « profitez-en »
+    annoncé trois jours trop tôt renvoie vers un prix que la caisse refuse
+    encore.
+
+    Jamais rétroactivement non plus : une promotion déjà finie — créée très
+    courte, ou pendant une panne du cron — n'a plus rien à offrir, et
+    l'annoncer ferait venir des clients pour rien.
+    """
+    return (
+        promo.announce
+        and promo.announced_at is None
+        and promo_is_live(
+            active=promo.active,
+            starts_at=promo.starts_at,
+            ends_at=promo.ends_at,
+            now=now,
+        )
+    )
+
+
+def ended_notice_due(promo, now: datetime) -> bool:
+    """Faut-il prévenir le gérant que sa promotion est terminée ?
+
+    Seulement si elle a vécu : annoncer la fin d'une remise annulée avant son
+    début apprendrait au gérant ce qu'il vient lui-même de décider.
+    """
+    return (
+        promo.announced_at is not None
+        and promo.ended_notified_at is None
+        and promo.ends_at <= now
+    )
+
+
+def promo_headline(
+    article: str, base: float, final: float, *, salon: str
+) -> tuple[str, str]:
+    """Titre et corps de l'annonce, du point de vue du client.
+
+    La remise est dite en pourcentage quand elle est franche, en dinars sinon :
+    « -5 % » sur un shampoing à 12 DT ne décide personne, « 11,40 DT au lieu de
+    12 DT » au moins se comprend.
+    """
+    pct = savings_pct(base, final)
+    if pct >= 10:
+        titre = f"-{pct:.0f} % chez {salon}"
+    else:
+        titre = f"Promotion chez {salon}"
+    return (
+        titre,
+        f"« {article} » : {final:.2f} DT au lieu de {base:.2f} DT.",
+    )
+
+
+def ended_headline(article: str, salon: str) -> tuple[str, str]:
+    return (
+        "Promotion terminée",
+        f"La remise sur « {article} » ({salon}) est arrivée à son terme.",
+    )
+
+
+async def promo_audience(salon_id: PydanticObjectId) -> list[PydanticObjectId]:
+    """Les clients à prévenir d'une promotion dans ce salon.
+
+    Ceux qui y sont déjà venus — un rendez-vous honoré —, et qui n'ont pas
+    coupé les annonces. Prévenir toute la plateforme ferait de l'app un canal
+    publicitaire ; prévenir ceux qui connaissent le salon est un rappel.
+    """
+    from app.models.documents import Booking, User
+    from app.models.enums import BookingStatus
+
+    venus = await Booking.find(
+        {"salon_id": salon_id, "status": BookingStatus.DONE.value}
+    ).to_list()
+    ids = {b.client_id for b in venus if b.client_id}
+    if not ids:
+        return []
+
+    abonnes = await User.find(
+        {
+            "_id": {"$in": list(ids)},
+            "notify_promotions": {"$ne": False},
+            "is_active": {"$ne": False},
+        }
+    ).to_list()
+    return [u.id for u in abonnes]

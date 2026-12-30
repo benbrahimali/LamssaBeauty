@@ -108,6 +108,14 @@ class ProductRepository {
         .toList();
   }
 
+  /// Demande à être prévenu du retour en rayon. Le serveur refuse sur un
+  /// produit disponible : l'attente n'aurait alors aucun déclencheur.
+  Future<void> watch(String productId) =>
+      _api.post('/products/$productId/watch');
+
+  Future<void> unwatch(String productId) =>
+      _api.delete('/products/$productId/watch');
+
   Future<Product> uploadPhoto(String productId, File image) async {
     final data = await _api.postMultipart(
       '/products/$productId/photos',

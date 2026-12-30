@@ -202,3 +202,137 @@ def notify_followers_portfolio(staff_id: str, caption: str):
         return len(audience)
 
     return run_async(_run())
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Annonces de promotions (§3.7, §3.10)
+# ─────────────────────────────────────────────────────────────────────────────
+async def _article_of(promo):
+    """L'article visé par la promotion, produit ou prestation."""
+    from app.models.documents import Product, Service
+    from app.models.enums import PromotionTarget
+
+    modele = Product if promo.target is PromotionTarget.PRODUCT else Service
+    return await modele.get(promo.target_id)
+
+
+async def _announce_promotions() -> int:
+    """Prévient les clients du salon des promotions qui viennent de commencer.
+
+    Hors de la création de la promotion, volontairement : un salon à cinq cents
+    clients ferait expirer la requête du gérant, et un échec en route laisserait
+    la promotion créée sans que personne le sache. Ici, chaque promotion est
+    marquée avant l'envoi : au pire un lot n'est pas parti, jamais deux fois.
+    """
+    from app.models.documents import Promotion, Salon
+    from app.services.promotion_service import (
+        announce_due,
+        effective_price,
+        promo_audience,
+        promo_headline,
+    )
+
+    now = utcnow()
+    candidates = await Promotion.find(
+        Promotion.announced_at == None,  # noqa: E711
+        Promotion.announce == True,      # noqa: E712
+        Promotion.active == True,        # noqa: E712
+        Promotion.starts_at <= now,
+        Promotion.ends_at > now,
+    ).to_list()
+
+    annoncees = 0
+    for promo in candidates:
+        if not announce_due(promo, now):
+            continue
+        article = await _article_of(promo)
+        salon = await Salon.get(promo.salon_id)
+        if article is None or salon is None:
+            # L'article a été supprimé depuis : plus rien à annoncer, mais on
+            # marque pour ne pas réexaminer cette promotion à chaque passage.
+            promo.announced_at = now
+            await promo.save()
+            continue
+
+        # La marque est posée AVANT l'envoi : un échec à mi-parcours laisse
+        # quelques clients non prévenus, ce qui vaut mieux que de tout
+        # réexpédier aux autres au passage suivant.
+        promo.announced_at = now
+        await promo.save()
+
+        titre, corps = promo_headline(
+            article.name,
+            article.price,
+            effective_price(article.price, promo, now),
+            salon=salon.name,
+        )
+        audience = await promo_audience(promo.salon_id)
+        for client_id in audience:
+            await notify(
+                client_id,
+                NotificationType.NEW_PROMOTION,
+                titre,
+                corps,
+                {
+                    "salon_id": str(promo.salon_id),
+                    "promotion_id": str(promo.id),
+                    "target": promo.target.value,
+                    "target_id": str(promo.target_id),
+                },
+            )
+        annoncees += 1
+    return annoncees
+
+
+async def _close_promotions() -> int:
+    """Prévient le gérant que sa promotion est arrivée à son terme.
+
+    Le prix est déjà revenu au tarif plein sans que rien ne soit basculé — la
+    promotion ne vaut que dans sa période. Cette notification sert au gérant à
+    décider de la reconduire, pas au système à changer d'état.
+    """
+    from app.models.documents import Promotion, Salon
+    from app.services.promotion_service import ended_headline, ended_notice_due
+
+    now = utcnow()
+    finies = await Promotion.find(
+        Promotion.ended_notified_at == None,  # noqa: E711
+        {"announced_at": {"$ne": None}},
+        Promotion.ends_at <= now,
+    ).to_list()
+
+    prevenus = 0
+    for promo in finies:
+        if not ended_notice_due(promo, now):
+            continue
+        promo.ended_notified_at = now
+        await promo.save()
+
+        article = await _article_of(promo)
+        salon = await Salon.get(promo.salon_id)
+        if article is None or salon is None:
+            continue
+        titre, corps = ended_headline(article.name, salon.name)
+        await notify(
+            salon.owner_id,
+            NotificationType.PROMOTION_ENDED,
+            titre,
+            corps,
+            {"salon_id": str(promo.salon_id), "promotion_id": str(promo.id)},
+        )
+        prevenus += 1
+    return prevenus
+
+
+@celery_app.task(name="lamssa.announce_promotions")
+def announce_promotions():
+    count = run_async(_announce_promotions())
+    log.info("%d promotion(s) annoncée(s)", count)
+    return count
+
+
+@celery_app.task(name="lamssa.close_promotions")
+def close_promotions():
+    count = run_async(_close_promotions())
+    log.info("%d promotion(s) terminée(s) signalée(s)", count)
+    return count

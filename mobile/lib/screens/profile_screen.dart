@@ -45,6 +45,7 @@ class ProfileScreen extends StatelessWidget {
           if (auth.status == AuthStatus.loggedIn) ...[
             SliverToBoxAdapter(child: _buildRoleSwitch(context, auth)),
             SliverToBoxAdapter(child: _buildAccountInfo(context, auth)),
+            SliverToBoxAdapter(child: _buildNotificationPrefs(context, auth)),
           ] else
             SliverToBoxAdapter(child: _buildSignUpInvite(context)),
           SliverToBoxAdapter(child: _buildMenu(context, auth)),
@@ -321,6 +322,56 @@ class ProfileScreen extends StatelessWidget {
             );
           }),
         ),
+      ),
+    );
+  }
+
+  /// Réglage des annonces de promotions (§3.10).
+  ///
+  /// Seules les annonces se coupent : un rappel de rendez-vous est un
+  /// engagement pris, et un client qui ne vient pas parce qu'il l'a coupé
+  /// occupe un créneau pour rien. Ne rien proposer d'autre ici est volontaire.
+  Widget _buildNotificationPrefs(BuildContext context, AuthController auth) {
+    final actif = auth.user?.notifyPromotions ?? true;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        decoration: BoxDecoration(
+          color: AppColors.card,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Row(children: [
+          const Text('🔔', style: TextStyle(fontSize: 16)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('عروض الصالونات',
+                    style: GoogleFonts.dmSans(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.text)),
+                Text('إشعار كي يعمل صالون مشيت ليه تخفيض',
+                    style:
+                        GoogleFonts.dmSans(fontSize: 11, color: AppColors.sub)),
+              ],
+            ),
+          ),
+          Switch(
+            value: actif,
+            activeThumbColor: Colors.black,
+            activeTrackColor: AppColors.gold,
+            onChanged: (valeur) async {
+              final error = await auth.setNotifyPromotions(valeur);
+              if (error != null && context.mounted) {
+                showAppSnack(context, error);
+              }
+            },
+          ),
+        ]),
       ),
     );
   }

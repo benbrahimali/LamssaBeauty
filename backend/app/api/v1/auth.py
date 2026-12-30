@@ -42,6 +42,7 @@ def _user_out(user: User) -> UserOut:
         role=user.role,
         locale=user.locale,
         avatar_url=user.avatar_url,
+        notify_promotions=user.notify_promotions,
     )
 
 

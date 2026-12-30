@@ -943,6 +943,11 @@ class AppUser {
   /// Photo de profil — coiffeurs et gérants seulement, null sinon.
   final String? avatarUrl;
 
+  /// Recevoir les annonces de promotions des salons déjà fréquentés (§3.10).
+  /// Les rappels de rendez-vous n'en dépendent pas : ce sont des engagements
+  /// pris, pas de la publicité.
+  final bool notifyPromotions;
+
   const AppUser({
     required this.id,
     this.phone = '',
@@ -950,6 +955,7 @@ class AppUser {
     this.role = AppRole.client,
     this.locale = 'fr',
     this.avatarUrl,
+    this.notifyPromotions = true,
   });
 
   factory AppUser.fromJson(Map<String, dynamic> json) => AppUser(
@@ -959,6 +965,7 @@ class AppUser {
         role: AppRoleExt.parse(json['role']?.toString()),
         locale: json['locale']?.toString() ?? 'fr',
         avatarUrl: _urlOrNull(json['avatar_url']),
+        notifyPromotions: json['notify_promotions'] != false,
       );
 
   Map<String, dynamic> toJson() => {
@@ -968,5 +975,6 @@ class AppUser {
         'role': role.apiValue,
         'locale': locale,
         'avatar_url': avatarUrl,
+        'notify_promotions': notifyPromotions,
       };
 }

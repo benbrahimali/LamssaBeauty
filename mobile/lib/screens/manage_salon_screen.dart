@@ -27,23 +27,34 @@ import '../widgets/reviews_moderation_sheet.dart';
 import '../widgets/team_ranking_sheet.dart';
 import '../widgets/time_off_sheet.dart';
 
+/// Les onglets de la gestion, dans l'ordre où ils s'affichent.
+///
+/// Nommés plutôt que numérotés : une notification de stock bas doit ouvrir
+/// « المنتجات », pas « l'onglet 1 » — un onglet inséré demain déplacerait le
+/// numéro sans que rien ne le signale.
+enum ManageSalonTab { services, products, team, photos, hours }
+
 /// Gestion du salon par son gérant : catalogue et équipe (§3.1, §3.5).
 class ManageSalonScreen extends StatefulWidget {
   const ManageSalonScreen({
     super.key,
     required this.salonId,
     required this.salonName,
+    this.initialTab = ManageSalonTab.services,
   });
 
   final String salonId;
   final String salonName;
+
+  /// Onglet ouvert à l'arrivée. Une alerte de stock mène droit au rayon.
+  final ManageSalonTab initialTab;
 
   @override
   State<ManageSalonScreen> createState() => _ManageSalonScreenState();
 }
 
 class _ManageSalonScreenState extends State<ManageSalonScreen> {
-  int _tab = 0;
+  late int _tab = widget.initialTab.index;
   List<ServiceItem> _services = const [];
 
   /// Semaine d'ouverture du salon. Le dimanche fermé n'est qu'un défaut de

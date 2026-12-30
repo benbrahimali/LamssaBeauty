@@ -38,6 +38,14 @@ celery_app.conf.update(
             "task": "lamssa.closure_reminder",
             "schedule": crontab(hour=21, minute=0),
         },
+        "annonce-promotions": {
+            "task": "lamssa.announce_promotions",
+            "schedule": crontab(minute="*/10"),
+        },
+        "fin-promotions": {
+            "task": "lamssa.close_promotions",
+            "schedule": crontab(minute="*/30"),
+        },
     },
 )
 

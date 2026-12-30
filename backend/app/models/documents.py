@@ -184,6 +184,10 @@ class User(Document):
     locale: str = "fr"                       # ar | fr (§2.5)
     avatar_url: str | None = None
     fcm_tokens: list[str] = []
+
+    # Annonces de promotions (§3.10). Les rappels de rendez-vous, eux, ne se
+    # coupent pas : ce sont des engagements pris, pas de la publicité.
+    notify_promotions: bool = True
     is_active: bool = True
     created_at: datetime = Field(default_factory=utcnow)
 
@@ -428,6 +432,16 @@ class Promotion(Document):
 
     #: Annulée avant terme par le gérant. La période, elle, ne se contourne pas.
     active: bool = True
+
+    #: Le gérant veut-il prévenir ses clients ? Une remise discrète, pour
+    #: écouler un fond de rayon, n'a pas à réveiller tout le fichier client.
+    announce: bool = True
+
+    #: Marques d'envoi. Sans elles, le cron qui tourne toutes les cinq minutes
+    #: réexpédierait la même annonce à chaque passage.
+    announced_at: datetime | None = None
+    ended_notified_at: datetime | None = None
+
     created_at: datetime = Field(default_factory=utcnow)
 
     class Settings:
@@ -435,6 +449,32 @@ class Promotion(Document):
         indexes = [
             IndexModel([("salon_id", pymongo.ASCENDING), ("ends_at", pymongo.DESCENDING)]),
             IndexModel([("target_id", pymongo.ASCENDING), ("active", pymongo.ASCENDING)]),
+        ]
+
+
+class StockWatch(Document):
+    """Un client attend le retour d'un produit en rupture (§3.9).
+
+    Sans cette liste, « retour en stock » n'aurait personne à prévenir : on
+    annoncerait le réassort à tout le fichier client, ce qui est de la
+    publicité, pas une réponse à une demande. Ici, seul celui qui a demandé
+    reçoit la notification — et une seule fois, l'attente étant close par
+    l'envoi.
+    """
+    salon_id: PydanticObjectId
+    product_id: PydanticObjectId
+    user_id: PydanticObjectId
+    created_at: datetime = Field(default_factory=utcnow)
+
+    class Settings:
+        name = "stock_watches"
+        indexes = [
+            # Deux demandes du même client sur le même produit le feraient
+            # prévenir deux fois.
+            IndexModel(
+                [("product_id", pymongo.ASCENDING), ("user_id", pymongo.ASCENDING)],
+                unique=True,
+            ),
         ]
 
 
@@ -890,4 +930,5 @@ ALL_DOCUMENTS = [
     StockMovement,
     ProductSale,
     Promotion,
+    StockWatch,
 ]

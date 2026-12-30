@@ -33,6 +33,8 @@ class Promotion {
     this.finalPrice,
     this.savings = 0,
     this.savingsPct = 0,
+    this.announce = true,
+    this.announced = false,
   });
 
   final String id;
@@ -55,6 +57,13 @@ class Promotion {
   final double? finalPrice;
   final double savings;
   final double savingsPct;
+
+  /// Le gérant veut prévenir ses clients du début de la remise.
+  final bool announce;
+
+  /// L'annonce est déjà partie. La décocher ensuite ne rappellerait pas les
+  /// notifications reçues : le gérant doit le savoir avant de la chercher.
+  final bool announced;
 
   /// En cours, à venir, ou terminée. Une promotion annulée avant son terme
   /// compte comme terminée : elle ne reviendra pas.
@@ -89,5 +98,7 @@ class Promotion {
         finalPrice: (json['final_price'] as num?)?.toDouble(),
         savings: (json['savings'] as num?)?.toDouble() ?? 0,
         savingsPct: (json['savings_pct'] as num?)?.toDouble() ?? 0,
+        announce: json['announce'] != false,
+        announced: json['announced'] == true,
       );
 }

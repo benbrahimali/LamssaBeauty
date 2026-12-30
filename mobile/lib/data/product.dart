@@ -43,6 +43,7 @@ class Product {
     double? finalPrice,
     this.onPromotion = false,
     this.savingsPct = 0,
+    this.watching = false,
   }) : finalPrice = finalPrice ?? price;
 
   final String id;
@@ -67,11 +68,39 @@ class Product {
   final bool onPromotion;
   final double savingsPct;
 
+  /// Ce client a déjà demandé à être prévenu du retour en rayon. Sans cette
+  /// information, le bouton « prévenez-moi » resterait proposé à qui l'a déjà
+  /// touché, et on ne saurait pas si la demande est partie.
+  final bool watching;
+
   /// Le nom à afficher : l'arabe s'il est renseigné, sinon le nom saisi.
   String get title => nameAr.trim().isNotEmpty ? nameAr : name;
 
   bool get hasPhoto => photos.isNotEmpty;
   bool get sellable => active && stockState.sellable;
+
+  /// Proposer d'être prévenu n'a de sens que sur un produit en rupture : sur
+  /// un produit disponible, l'attente n'aurait aucun déclencheur.
+  bool get canWatch => active && !stockState.sellable;
+
+  Product copyWith({bool? watching}) => Product(
+        id: id,
+        salonId: salonId,
+        name: name,
+        nameAr: nameAr,
+        description: description,
+        photos: photos,
+        price: price,
+        category: category,
+        stock: stock,
+        lowStockThreshold: lowStockThreshold,
+        stockState: stockState,
+        active: active,
+        finalPrice: finalPrice,
+        onPromotion: onPromotion,
+        savingsPct: savingsPct,
+        watching: watching ?? this.watching,
+      );
 
   factory Product.fromJson(Map<String, dynamic> json) => Product(
         id: json['id']?.toString() ?? '',
@@ -90,6 +119,7 @@ class Product {
         finalPrice: (json['final_price'] as num?)?.toDouble(),
         onPromotion: json['on_promotion'] == true,
         savingsPct: (json['savings_pct'] as num?)?.toDouble() ?? 0,
+        watching: json['watching'] == true,
       );
 }
 

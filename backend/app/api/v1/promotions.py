@@ -43,6 +43,8 @@ def promotion_card(promo: Promotion, *, base_price: float | None = None) -> dict
         "starts_at": promo.starts_at,
         "ends_at": promo.ends_at,
         "active": promo.active,
+        "announce": promo.announce,
+        "announced": promo.announced_at is not None,
         "live": promo_is_live(
             active=promo.active,
             starts_at=promo.starts_at,

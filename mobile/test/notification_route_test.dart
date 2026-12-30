@@ -72,6 +72,48 @@ void main() {
     });
   });
 
+  group('Promotions et stock (§3.9, §3.10)', () {
+    test('une promotion annoncée mène à la fiche du salon', () {
+      // La remise est dans un salon précis : renvoyer vers la liste des
+      // salons obligerait le client à le retrouver lui-même.
+      for (final role in AppRole.values) {
+        expect(targetFor('new_promotion', role), NotificationTarget.salon);
+      }
+    });
+
+    test('un produit revenu en rayon mène aussi au salon', () {
+      expect(targetFor('back_in_stock', AppRole.client),
+          NotificationTarget.salon);
+      expect(isActionable('back_in_stock', AppRole.client), isTrue);
+    });
+
+    test('un gérant reste client ailleurs', () {
+      // Il reçoit les promotions des salons où il va lui-même : c'est la même
+      // fiche publique, pas son rayon à lui.
+      expect(targetFor('new_promotion', AppRole.owner),
+          NotificationTarget.salon);
+    });
+
+    test('un stock bas mène au rayon du gérant', () {
+      expect(targetFor('low_stock', AppRole.owner),
+          NotificationTarget.myProducts);
+    });
+
+    test('une promotion terminée mène au rayon du gérant', () {
+      expect(targetFor('promotion_ended', AppRole.owner),
+          NotificationTarget.myProducts);
+    });
+
+    test('ni le client ni le coiffeur ne gèrent le stock', () {
+      // « Il n'en reste que 2 » sans pouvoir réapprovisionner est une impasse.
+      for (final role in [AppRole.client, AppRole.coiffeur]) {
+        expect(targetFor('low_stock', role), NotificationTarget.none);
+        expect(targetFor('promotion_ended', role), NotificationTarget.none);
+        expect(isActionable('low_stock', role), isFalse);
+      }
+    });
+  });
+
   group('Robustesse', () {
     test('un type inconnu ne mène nulle part', () {
       // Un serveur plus récent peut inventer un type : mieux vaut ne rien

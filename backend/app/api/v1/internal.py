@@ -20,6 +20,8 @@ from app.core.config import settings
 from app.core.db import redis
 from app.core.timeutils import to_local, utcnow
 from app.workers.tasks import (
+    _announce_promotions,
+    _close_promotions,
     _closure_reminder,
     _expire_pending,
     _mark_no_shows,
@@ -72,6 +74,10 @@ async def run_cron(x_cron_secret: str | None = Header(default=None)):
             "reminders": await _send_reminders(),
             "expired_pending": await _expire_pending(),
             "no_shows": await _mark_no_shows(),
+            # Annonces de promotions : hors de la requête du gérant, qui
+            # expirerait sur un salon à plusieurs centaines de clients.
+            "promotions_announced": await _announce_promotions(),
+            "promotions_ended": await _close_promotions(),
             "closure_reminders": None,
         }
         local = to_local(utcnow())

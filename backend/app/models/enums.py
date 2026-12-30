@@ -123,6 +123,9 @@ class NotificationType(str, Enum):
     PAYMENT_VOIDED = "payment_voided"    # au coiffeur : un encaissement a été annulé
     PAYROLL_PAID = "payroll_paid"        # au coiffeur : sa paie a été versée
     LOW_STOCK = "low_stock"              # au gérant : un produit s'épuise
+    NEW_PROMOTION = "new_promotion"      # au client : une remise commence dans un salon qu'il connaît
+    BACK_IN_STOCK = "back_in_stock"      # au client : le produit qu'il attendait est revenu
+    PROMOTION_ENDED = "promotion_ended"  # au gérant : sa promotion vient de se terminer
 
 
 class StockState(str, Enum):

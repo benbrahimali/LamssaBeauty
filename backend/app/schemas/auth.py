@@ -54,6 +54,7 @@ class UserOut(BaseModel):
     role: Role
     locale: str
     avatar_url: str | None = None
+    notify_promotions: bool = True
 
 
 class AuthOut(TokenPair):
@@ -63,6 +64,12 @@ class AuthOut(TokenPair):
 class MeUpdate(BaseModel):
     name: str | None = None
     locale: str | None = None
+
+    # Annonces de promotions, coupables par le client. Les rappels de
+    # rendez-vous ne figurent pas ici : ce sont des engagements pris, et un
+    # client qui ne vient pas parce qu'il a coupé son rappel occupe un créneau
+    # pour rien.
+    notify_promotions: bool | None = None
     # Pas d'`avatar_url` ici : un lien libre laissait afficher n'importe quelle
     # image hébergée ailleurs, ou un lien qui trace qui la charge. La photo
     # passe par POST /auth/me/avatar, qui la vérifie et l'héberge.

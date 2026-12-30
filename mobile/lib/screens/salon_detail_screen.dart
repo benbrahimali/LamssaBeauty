@@ -268,13 +268,50 @@ class _SalonDetailScreenState extends State<SalonDetailScreen>
         for (final produit in _products)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: ProductCard(product: produit),
+            child: ProductCard(
+              product: produit,
+              onWatchToggle: () => _toggleWatch(produit),
+            ),
           ),
         const SizedBox(height: 4),
         Text('الشراء يصير في الصالون',
             style: AppTextStyle.dmSans(size: 11, color: AppColors.sub)),
       ]),
     );
+  }
+
+  /// Demande — ou retire — l'alerte de retour en rayon (§3.9).
+  ///
+  /// L'état bascule tout de suite à l'écran : le client a touché le bouton, il
+  /// doit le voir répondre. Un refus du serveur le remet comme il était plutôt
+  /// que de laisser croire à une demande enregistrée.
+  Future<void> _toggleWatch(Product produit) async {
+    final repo = context.read<ProductRepository>();
+    final voulu = !produit.watching;
+
+    void appliquer(bool valeur) {
+      if (!mounted) return;
+      setState(() {
+        _products = [
+          for (final p in _products)
+            p.id == produit.id ? p.copyWith(watching: valeur) : p,
+        ];
+      });
+    }
+
+    appliquer(voulu);
+    try {
+      voulu ? await repo.watch(produit.id) : await repo.unwatch(produit.id);
+      if (!mounted || !voulu) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('باش نعيّطولك كي يرجع 🔔')),
+      );
+    } on ApiException catch (e) {
+      appliquer(!voulu);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
+    }
   }
 
   Widget _buildServices() {

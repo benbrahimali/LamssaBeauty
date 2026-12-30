@@ -17,6 +17,7 @@ from app.models.documents import (
     ProductSale,
     Salon,
     StockMovement,
+    StockWatch,
     User,
 )
 from app.models.enums import NotificationType, PromotionTarget, Role, StockReason
@@ -31,6 +32,8 @@ from app.services.promotion_service import (
 from app.services.stock_service import (
     alert_message,
     apply_delta,
+    back_in_stock,
+    restock_message,
     sale_refusal,
     sale_total,
     should_alert,
@@ -44,7 +47,7 @@ router = APIRouter()
 MAX_PRODUCT_PHOTOS = 5
 
 
-def product_card(product: Product, promo=None) -> dict:
+def product_card(product: Product, promo=None, *, watching: bool = False) -> dict:
     """Le produit tel que l'app l'affiche.
 
     `stock_state` est calculé et jamais stocké : un drapeau « disponible »
@@ -72,6 +75,9 @@ def product_card(product: Product, promo=None) -> dict:
         "on_promotion": final < round(product.price, 2),
         "savings_pct": savings_pct(product.price, final),
         "promotion_ends_at": promo.ends_at if final < round(product.price, 2) else None,
+        # Le client voit s'il est déjà inscrit à l'attente de réassort : sans
+        # ça, le bouton « prévenez-moi » reste proposé à qui l'a déjà demandé.
+        "watching": watching,
     }
 
 
@@ -133,6 +139,35 @@ async def _alert_if_low(product: Product, before: int, user: User) -> None:
     )
 
 
+async def _tell_waiting_clients(product: Product, before: int) -> int:
+    """Prévient ceux qui attendaient ce produit, puis clôt leur attente.
+
+    Seulement au retour de la rupture : un réassort de 3 à 10 n'apprend rien à
+    personne, le produit était déjà achetable. L'attente est supprimée après
+    l'envoi — elle a été honorée, la garder ferait une seconde notification au
+    prochain réassort sans que le client l'ait redemandé.
+    """
+    if not back_in_stock(before, product.stock):
+        return 0
+
+    attentes = await StockWatch.find(StockWatch.product_id == product.id).to_list()
+    if not attentes:
+        return 0
+
+    salon = await Salon.get(product.salon_id)
+    titre, corps = restock_message(product.name, salon.name if salon else "le salon")
+    for attente in attentes:
+        await notify(
+            attente.user_id,
+            NotificationType.BACK_IN_STOCK,
+            titre,
+            corps,
+            {"product_id": str(product.id), "salon_id": str(product.salon_id)},
+        )
+    await StockWatch.find(StockWatch.product_id == product.id).delete()
+    return len(attentes)
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Catalogue
 # ─────────────────────────────────────────────────────────────────────────────
@@ -158,7 +193,20 @@ async def list_products(
 
     produits = await Product.find(query).sort("-created_at").to_list()
     promos = await live_promotions_for(salon_id, PromotionTarget.PRODUCT)
-    return [product_card(p, promos.get(str(p.id))) for p in produits]
+
+    attentes: set[str] = set()
+    if viewer is not None:
+        attentes = {
+            str(w.product_id)
+            for w in await StockWatch.find(
+                StockWatch.user_id == viewer.id, StockWatch.salon_id == salon_id
+            ).to_list()
+        }
+
+    return [
+        product_card(p, promos.get(str(p.id)), watching=str(p.id) in attentes)
+        for p in produits
+    ]
 
 
 @router.post("", status_code=201, summary="Ajouter un produit")
@@ -295,6 +343,7 @@ async def adjust_stock(
     ).insert()
 
     await _alert_if_low(product, avant, user)
+    await _tell_waiting_clients(product, avant)
     return product_card(product)
 
 
@@ -418,6 +467,10 @@ async def cancel_sale(
             note="vente annulée",
             created_by=user.id,
         ).insert()
+        # Une vente saisie par erreur a pu vider le rayon et faire s'inscrire
+        # des clients en attente : la correction les concerne autant qu'un
+        # vrai réassort.
+        await _tell_waiting_clients(product, product.stock - vente.quantity)
     await vente.delete()
     return {"cancelled": str(sale_id)}
 
@@ -446,3 +499,53 @@ async def list_movements(
         }
         for m in mouvements
     ]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Attente de réassort (§3.9)
+# ─────────────────────────────────────────────────────────────────────────────
+@router.post("/{product_id}/watch", status_code=201, summary="Me prévenir du retour")
+async def watch_product(
+    product_id: PydanticObjectId, user: User = Depends(current_user)
+):
+    """Le client demande à être prévenu quand le produit revient en rayon.
+
+    Réservé aux produits réellement en rupture : sur un produit disponible, la
+    demande n'aurait aucun déclencheur et le client attendrait une notification
+    qui ne partirait jamais.
+
+    Rejouable sans dommage : redemander alors qu'on est déjà inscrit renvoie le
+    même résultat plutôt qu'une erreur — du point de vue du client, c'est la
+    même intention.
+    """
+    product = await Product.get(product_id)
+    if not product or not product.active:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Produit introuvable")
+    salon = await Salon.get(product.salon_id)
+    if not salon or not await can_see_salon(salon, user):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Produit introuvable")
+
+    if product.stock > 0:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Ce produit est disponible — vous pouvez l'acheter au salon.",
+        )
+
+    existante = await StockWatch.find_one(
+        StockWatch.product_id == product.id, StockWatch.user_id == user.id
+    )
+    if existante is None:
+        await StockWatch(
+            salon_id=product.salon_id, product_id=product.id, user_id=user.id
+        ).insert()
+    return {"watching": True, "product_id": str(product.id)}
+
+
+@router.delete("/{product_id}/watch", summary="Ne plus me prévenir")
+async def unwatch_product(
+    product_id: PydanticObjectId, user: User = Depends(current_user)
+):
+    await StockWatch.find(
+        StockWatch.product_id == product_id, StockWatch.user_id == user.id
+    ).delete()
+    return {"watching": False, "product_id": str(product_id)}

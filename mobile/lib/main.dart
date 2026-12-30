@@ -21,6 +21,7 @@ import 'screens/create_salon_screen.dart';
 import 'screens/explore_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/landing_screen.dart';
+import 'screens/manage_salon_screen.dart';
 import 'screens/my_bookings_screen.dart';
 import 'screens/notifications_screen.dart';
 import 'screens/onboarding_screen.dart';
@@ -171,10 +172,42 @@ class _AppShellState extends State<_AppShell> {
       case NotificationTarget.trending:
         allerA(LamssaTab.trending);
 
+      case NotificationTarget.salon:
+        _openSalonFromNotification(data['salon_id']?.toString());
+
+      case NotificationTarget.myProducts:
+        final salonId = _auth.context?.ownedSalonId;
+        if (salonId != null) {
+          Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => ManageSalonScreen(
+              salonId: salonId,
+              salonName: _auth.context?.ownedSalonName ?? 'Mon salon',
+              initialTab: ManageSalonTab.products,
+            ),
+          ));
+        }
+
       case NotificationTarget.none:
         // Rien à ouvrir : on laisse l'utilisateur où il est plutôt que de le
         // renvoyer vers une liste qu'il regarde déjà.
         break;
+    }
+  }
+
+  /// Ouvre la fiche du salon désigné par une notification.
+  ///
+  /// La notification ne porte que l'identifiant : la fiche se charge ici. Un
+  /// salon devenu invisible — fermé, ou en attente de vérification — ne mène
+  /// nulle part plutôt que vers une page d'erreur.
+  Future<void> _openSalonFromNotification(String? salonId) async {
+    if (salonId == null || salonId.isEmpty) return;
+    try {
+      final detail = await context.read<SalonRepository>().detail(salonId);
+      if (!mounted) return;
+      _goSalon(detail.salon);
+    } on ApiException {
+      // Silencieux : l'utilisateur a touché une notification, pas demandé ce
+      // salon — lui montrer une erreur ne lui apprendrait rien d'utile.
     }
   }
 

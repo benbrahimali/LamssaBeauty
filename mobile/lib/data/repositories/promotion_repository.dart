@@ -30,6 +30,7 @@ class PromotionRepository {
     required DateTime endsAt,
     double? discountPct,
     double? promoPrice,
+    bool announce = true,
   }) async {
     final data = await _api.post('/promotions', query: {'salon_id': salonId}, body: {
       'target': target.apiValue,
@@ -38,6 +39,7 @@ class PromotionRepository {
       'ends_at': endsAt.toUtc().toIso8601String(),
       if (discountPct != null) 'discount_pct': discountPct,
       if (promoPrice != null) 'promo_price': promoPrice,
+      'announce': announce,
     }) as Map<String, dynamic>;
     return Promotion.fromJson(data);
   }
@@ -49,6 +51,7 @@ class PromotionRepository {
     DateTime? startsAt,
     DateTime? endsAt,
     bool? active,
+    bool? announce,
   }) async {
     final data = await _api.patch('/promotions/$promotionId', body: {
       if (discountPct != null) 'discount_pct': discountPct,
@@ -56,6 +59,7 @@ class PromotionRepository {
       if (startsAt != null) 'starts_at': startsAt.toUtc().toIso8601String(),
       if (endsAt != null) 'ends_at': endsAt.toUtc().toIso8601String(),
       if (active != null) 'active': active,
+      if (announce != null) 'announce': announce,
     }) as Map<String, dynamic>;
     return Promotion.fromJson(data);
   }
