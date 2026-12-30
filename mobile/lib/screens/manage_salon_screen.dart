@@ -20,6 +20,7 @@ import '../widgets/common_widgets.dart';
 import '../widgets/product_card.dart';
 import '../widgets/product_edit_sheet.dart';
 import '../widgets/prompt_dialog.dart';
+import 'promotions_screen.dart';
 import '../widgets/sell_product_sheet.dart';
 import '../widgets/stock_sheet.dart';
 import '../widgets/reviews_moderation_sheet.dart';
@@ -397,6 +398,23 @@ class _ManageSalonScreenState extends State<ManageSalonScreen> {
                 overflow: TextOverflow.ellipsis,
                 style: AppTextStyle.playfair(size: 20)),
           ]),
+        ),
+        GestureDetector(
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => PromotionsScreen(salonId: widget.salonId),
+          )),
+          child: Container(
+            width: 40,
+            height: 40,
+            margin: const EdgeInsets.only(left: 8),
+            decoration: BoxDecoration(
+              color: AppColors.card,
+              shape: BoxShape.circle,
+              border: Border.all(color: AppColors.border),
+            ),
+            child: const Icon(Icons.local_offer_rounded,
+                size: 19, color: AppColors.pink),
+          ),
         ),
         GestureDetector(
           onTap: () => ReviewsModerationSheet.show(context, widget.salonId),
