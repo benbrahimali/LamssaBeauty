@@ -122,6 +122,30 @@ class NotificationType(str, Enum):
     SALON_PENDING = "salon_pending"      # à l'administrateur : un salon attend
     PAYMENT_VOIDED = "payment_voided"    # au coiffeur : un encaissement a été annulé
     PAYROLL_PAID = "payroll_paid"        # au coiffeur : sa paie a été versée
+    LOW_STOCK = "low_stock"              # au gérant : un produit s'épuise
+
+
+class StockState(str, Enum):
+    """État d'un produit, déduit de son stock — jamais saisi (§3.9).
+
+    Laisser le gérant cocher « disponible » à la main ferait mentir le rayon
+    dès la première vente oubliée.
+    """
+    IN_STOCK = "in_stock"
+    LOW = "low"                  # sous le seuil que le gérant a fixé
+    OUT_OF_STOCK = "out_of_stock"
+
+
+class StockReason(str, Enum):
+    """Pourquoi le stock a bougé (§3.9).
+
+    Sans raison, un stock qui baisse ne distingue plus une vente d'une casse,
+    et personne ne peut expliquer l'écart en fin de mois.
+    """
+    RESTOCK = "restock"          # réapprovisionnement
+    SALE = "sale"                # vendu au comptoir
+    LOSS = "loss"                # casse, péremption, vol
+    CORRECTION = "correction"    # inventaire : le rayon fait foi
 
 
 class ChargePeriod(str, Enum):

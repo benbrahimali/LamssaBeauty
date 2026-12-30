@@ -9,12 +9,18 @@ import 'package:provider/provider.dart';
 import '../core/api_exception.dart';
 import '../data/models.dart';
 import '../core/env.dart';
+import '../core/money.dart';
+import '../data/product.dart';
+import '../data/repositories/product_repository.dart';
 import '../data/repositories/salon_admin_repository.dart';
 import '../data/repositories/salon_repository.dart';
 import '../theme/app_theme.dart';
 import '../widgets/async_states.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/product_card.dart';
+import '../widgets/product_edit_sheet.dart';
 import '../widgets/prompt_dialog.dart';
+import '../widgets/stock_sheet.dart';
 import '../widgets/reviews_moderation_sheet.dart';
 import '../widgets/team_ranking_sheet.dart';
 import '../widgets/time_off_sheet.dart';
@@ -44,6 +50,7 @@ class _ManageSalonScreenState extends State<ManageSalonScreen> {
   Map<String, DayHours> _hours = const {};
   List<Coiffeur> _team = const [];
   List<String> _photos = const [];
+  List<Product> _products = const [];
   bool _uploading = false;
   bool _loading = true;
   String? _error;
@@ -68,6 +75,11 @@ class _ManageSalonScreenState extends State<ManageSalonScreen> {
         // La fiche publique porte déjà les photos : pas besoin d'une route
         // dédiée pour les relire.
         context.read<SalonRepository>().detail(widget.salonId),
+        // Le gérant voit aussi ses produits retirés de la vente : lui seul
+        // peut les remettre en rayon.
+        context
+            .read<ProductRepository>()
+            .ofSalon(widget.salonId, includeInactive: true),
       ]);
       if (!mounted) return;
       setState(() {
@@ -75,6 +87,7 @@ class _ManageSalonScreenState extends State<ManageSalonScreen> {
         _team = results[1] as List<Coiffeur>;
         _photos = (results[2] as SalonDetail).salon.photos;
         _hours = (results[2] as SalonDetail).hours;
+        _products = results[3] as List<Product>;
         _loading = false;
       });
     } on ApiException catch (e) {
@@ -322,7 +335,7 @@ class _ManageSalonScreenState extends State<ManageSalonScreen> {
       // Pas de bouton « + » sur les horaires : les sept jours existent déjà,
       // on les modifie, on n'en ajoute aucun. Le laisser affiché masquait en
       // prime la dernière ligne de la liste.
-      floatingActionButton: _loading || _error != null || _tab == 3
+      floatingActionButton: _loading || _error != null || _tab == 4
           ? null
           : FloatingActionButton(
               backgroundColor: AppColors.gold,
@@ -330,7 +343,8 @@ class _ManageSalonScreenState extends State<ManageSalonScreen> {
                   ? null
                   : () => switch (_tab) {
                         0 => _editService(),
-                        1 => _editStaff(),
+                        1 => _editProduct(),
+                        2 => _editStaff(),
                         _ => _addPhoto(),
                       },
               child: _uploading
@@ -584,6 +598,7 @@ class _ManageSalonScreenState extends State<ManageSalonScreen> {
   Widget _tabs() {
     final labels = [
       'الخدمات (${_services.length})',
+      'المنتجات (${_products.length})',
       'الفريق (${_team.length})',
       'التصاور (${_photos.length})',
       'الأوقات',
@@ -605,18 +620,27 @@ class _ManageSalonScreenState extends State<ManageSalonScreen> {
                 onTap: () => setState(() => _tab = i),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
-                  margin: const EdgeInsets.all(4),
+                  margin: const EdgeInsets.all(3),
                   decoration: BoxDecoration(
                     color: active ? AppColors.gold : Colors.transparent,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   alignment: Alignment.center,
-                  child: Text(labels[i],
-                      style: AppTextStyle.dmSans(
-                        size: 13,
-                        weight: active ? FontWeight.w700 : FontWeight.w400,
-                        color: active ? Colors.black : AppColors.sub,
-                      )),
+                  // Cinq onglets ne tiennent plus à taille fixe sur un
+                  // téléphone ordinaire : le libellé se réduit au lieu de
+                  // déborder, y compris avec une police système agrandie.
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Text(labels[i],
+                          style: AppTextStyle.dmSans(
+                            size: 13,
+                            weight: active ? FontWeight.w700 : FontWeight.w400,
+                            color: active ? Colors.black : AppColors.sub,
+                          )),
+                    ),
+                  ),
                 ),
               ),
             );
@@ -631,10 +655,103 @@ class _ManageSalonScreenState extends State<ManageSalonScreen> {
     if (_error != null) return AppError(message: _error!, onRetry: _load);
     return switch (_tab) {
       0 => _servicesList(),
-      1 => _teamList(),
-      2 => _photosGrid(),
+      1 => _productsList(),
+      2 => _teamList(),
+      3 => _photosGrid(),
       _ => _hoursList(),
     };
+  }
+
+  // ── Produits ──────────────────────────────────────────────────────────────
+  Widget _productsList() {
+    if (_products.isEmpty) {
+      return const AppEmpty(
+        emoji: '🧴',
+        title: 'ما فماش منتجات',
+        subtitle: 'زيد منتج بالزر الذهبي — يظهر للحرفاء في صفحة الصالون.',
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
+      itemCount: _products.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 10),
+      itemBuilder: (context, i) {
+        final produit = _products[i];
+        return Opacity(
+          // Un produit retiré de la vente reste listé pour le gérant : lui
+          // seul peut le remettre en rayon.
+          opacity: produit.active ? 1 : 0.5,
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.card,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Row(children: [
+              ProductThumb(product: produit, size: 54),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(produit.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyle.dmSans(
+                            size: 14, weight: FontWeight.w700)),
+                    const SizedBox(height: 5),
+                    Wrap(spacing: 8, runSpacing: 4, children: [
+                      StockBadge(state: produit.stockState, compact: true),
+                      Text('${produit.stock} في المخزون',
+                          style: AppTextStyle.dmSans(
+                              size: 11, color: AppColors.sub)),
+                      if (!produit.active)
+                        Text('موقّف',
+                            style: AppTextStyle.dmSans(
+                                size: 11, color: AppColors.red)),
+                    ]),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(formatDt(produit.price),
+                  style: AppTextStyle.playfair(size: 15, color: AppColors.gold)),
+              IconButton(
+                tooltip: 'المخزون',
+                onPressed: () => _openStock(produit),
+                icon: const Icon(Icons.inventory_2_outlined,
+                    size: 18, color: AppColors.sub),
+              ),
+              _menu(
+                onEdit: () => _editProduct(produit),
+                onDelete: () => _deleteProduct(produit),
+              ),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _editProduct([Product? produit]) async {
+    await ProductEditSheet.show(context,
+        salonId: widget.salonId, product: produit);
+    if (mounted) await _load();
+  }
+
+  Future<void> _openStock(Product produit) async {
+    await StockSheet.show(context, produit);
+    if (mounted) await _load();
+  }
+
+  Future<void> _deleteProduct(Product produit) async {
+    // Désactivation, jamais suppression : l'historique du stock doit rester
+    // lisible, comme pour les services.
+    await _run(
+      () => context.read<ProductRepository>().remove(produit.id),
+      'تنحّى من البيع',
+    );
   }
 
   Widget _servicesList() {

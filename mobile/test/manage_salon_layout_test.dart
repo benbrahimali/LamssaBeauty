@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lamssa/core/api_client.dart';
 import 'package:lamssa/core/token_store.dart';
 import 'package:lamssa/data/models.dart';
+import 'package:lamssa/data/product.dart';
+import 'package:lamssa/data/repositories/product_repository.dart';
 import 'package:lamssa/data/repositories/salon_admin_repository.dart';
 import 'package:lamssa/data/repositories/salon_repository.dart';
 import 'package:lamssa/screens/manage_salon_screen.dart';
@@ -55,6 +57,24 @@ class _FauxSalons extends SalonRepository {
       );
 }
 
+class _FauxProduits extends ProductRepository {
+  _FauxProduits() : super(ApiClient(TokenStore()));
+
+  @override
+  Future<List<Product>> ofSalon(String salonId,
+          {bool includeInactive = false}) async =>
+      const [
+        Product(id: 'p1', name: 'Shampoing argan', price: 35, stock: 12),
+        Product(
+          id: 'p2',
+          name: 'Cire coiffante',
+          price: 18,
+          stock: 0,
+          stockState: StockState.outOfStock,
+        ),
+      ];
+}
+
 void main() {
   Future<void> monter(WidgetTester tester, {double police = 1.0}) async {
     await tester.pumpWidget(
@@ -62,6 +82,7 @@ void main() {
         providers: [
           Provider<SalonAdminRepository>.value(value: _FauxAdmin()),
           Provider<SalonRepository>.value(value: _FauxSalons()),
+          Provider<ProductRepository>.value(value: _FauxProduits()),
         ],
         child: MaterialApp(
           home: Builder(
@@ -122,7 +143,7 @@ void main() {
     ecranDe(tester, 1280);
     await monter(tester);
 
-    for (final onglet in ['الفريق (2)', 'التصاور (2)']) {
+    for (final onglet in ['المنتجات (2)', 'الفريق (2)', 'التصاور (2)']) {
       await tester.tap(find.text(onglet));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: 'onglet $onglet');

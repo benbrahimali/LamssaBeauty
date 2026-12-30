@@ -22,6 +22,7 @@ from app.models.enums import (
     SalonStatus,
     SalonType,
     SalonVerification,
+    StockReason,
     SubscriptionStatus,
 )
 
@@ -338,6 +339,71 @@ class Service(Document):
     class Settings:
         name = "services"
         indexes = [IndexModel([("salon_id", pymongo.ASCENDING), ("active", pymongo.ASCENDING)])]
+
+
+class Product(Document):
+    """Produit vendu au comptoir du salon (§3.9).
+
+    À ne pas confondre avec `Service.product_cost`, qui est le coût d'un
+    produit consommé pendant une prestation : ici, le produit est vendu tel
+    quel au client, et il a son propre stock.
+    """
+    salon_id: PydanticObjectId
+    name: str
+    name_ar: str = ""
+    description: str = ""
+    photos: list[str] = []
+    price: float
+    category: str = ""
+
+    # Le stock ne se modifie jamais directement : chaque variation passe par un
+    # `StockMovement`, sinon un écart de rayon serait inexplicable.
+    stock: int = 0
+
+    # Au-dessous, le gérant est prévenu. Zéro = pas d'avertissement, mais la
+    # rupture reste détectée.
+    low_stock_threshold: int = 0
+
+    # Dernière alerte envoyée : sans elle, chaque vente sous le seuil
+    # renverrait la même notification jusqu'à ce qu'on les ignore toutes.
+    low_stock_alerted_at: datetime | None = None
+
+    active: bool = True
+    created_at: datetime = Field(default_factory=utcnow)
+
+    class Settings:
+        name = "products"
+        indexes = [
+            IndexModel([("salon_id", pymongo.ASCENDING), ("active", pymongo.ASCENDING)]),
+        ]
+
+
+class StockMovement(Document):
+    """Entrée ou sortie de stock, avec sa raison (§3.9).
+
+    Même principe que les mouvements de caisse : un stock qui a bougé sans
+    trace est un stock que personne ne peut expliquer en fin de mois.
+    """
+    salon_id: PydanticObjectId
+    product_id: PydanticObjectId
+
+    #: Positif pour une entrée, négatif pour une sortie.
+    delta: int
+
+    #: Stock obtenu après le mouvement, figé : le prix et le stock d'aujourd'hui
+    #: ne doivent pas réécrire l'historique.
+    stock_after: int
+    reason: StockReason
+    note: str = ""
+    created_by: PydanticObjectId
+    created_at: datetime = Field(default_factory=utcnow)
+
+    class Settings:
+        name = "stock_movements"
+        indexes = [
+            IndexModel([("product_id", pymongo.ASCENDING), ("created_at", pymongo.DESCENDING)]),
+            IndexModel([("salon_id", pymongo.ASCENDING), ("created_at", pymongo.DESCENDING)]),
+        ]
 
 
 class TimeOff(Document):
@@ -761,4 +827,6 @@ ALL_DOCUMENTS = [
     Notification,
     VoidedTransaction,
     StaffPayout,
+    Product,
+    StockMovement,
 ]

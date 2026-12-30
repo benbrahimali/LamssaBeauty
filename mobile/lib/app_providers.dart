@@ -9,6 +9,7 @@ import 'data/repositories/booking_repository.dart';
 import 'data/repositories/cash_repository.dart';
 import 'data/repositories/notification_repository.dart';
 import 'data/repositories/portfolio_repository.dart';
+import 'data/repositories/product_repository.dart';
 import 'data/repositories/reel_repository.dart';
 import 'data/repositories/salon_admin_repository.dart';
 import 'data/repositories/salon_repository.dart';
@@ -55,6 +56,7 @@ class AppProviders extends StatelessWidget {
         Provider<SalonAdminRepository>(
           create: (_) => SalonAdminRepository(api),
         ),
+        Provider<ProductRepository>(create: (_) => ProductRepository(api)),
         ChangeNotifierProvider(
           create: (_) => AuthController(api, authRepo, push)..bootstrap(),
         ),

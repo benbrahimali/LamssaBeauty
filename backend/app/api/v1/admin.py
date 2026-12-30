@@ -20,6 +20,7 @@ from app.models.documents import (
     CashMovement,
     Expense,
     PortfolioItem,
+    Product,
     RecurringCharge,
     Reel,
     Review,
@@ -62,6 +63,7 @@ HISTORIQUE = (
     CashMovement,
     VoidedTransaction,
     StaffPayout,
+    Product,
 )
 
 

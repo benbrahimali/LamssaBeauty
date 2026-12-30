@@ -5,7 +5,10 @@ import 'package:provider/provider.dart';
 
 import '../core/api_exception.dart';
 import '../data/models.dart';
+import '../data/product.dart';
+import '../data/repositories/product_repository.dart';
 import '../data/repositories/salon_repository.dart';
+import '../widgets/product_card.dart';
 import '../core/env.dart';
 import '../theme/app_theme.dart';
 import '../widgets/async_states.dart';
@@ -33,9 +36,13 @@ class SalonDetailScreen extends StatefulWidget {
 class _SalonDetailScreenState extends State<SalonDetailScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabCtrl;
-  static const _tabs = ['الخدمات', 'الفريق', 'معلومات'];
+  static const _tabs = ['الخدمات', 'المنتجات', 'الفريق', 'معلومات'];
 
   SalonDetail? _detail;
+
+  /// Rayon du salon. Chargé à part : son échec ne doit pas priver le client
+  /// des services et de l'équipe.
+  List<Product> _products = const [];
   bool _loading = true;
   String? _error;
 
@@ -62,6 +69,16 @@ class _SalonDetailScreenState extends State<SalonDetailScreen>
         _detail = detail;
         _loading = false;
       });
+
+      // Après coup, et sans bloquer : un rayon indisponible ne doit pas
+      // empêcher de réserver.
+      try {
+        final produits =
+            await context.read<ProductRepository>().ofSalon(widget.salon.id);
+        if (mounted) setState(() => _products = produits);
+      } on ApiException {
+        if (mounted) setState(() => _products = const []);
+      }
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -224,10 +241,39 @@ class _SalonDetailScreenState extends State<SalonDetailScreen>
     }
     switch (_tabCtrl.index) {
       case 0: return _buildServices();
-      case 1: return _buildTeam();
-      case 2: return _buildInfo();
+      case 1: return _buildProducts();
+      case 2: return _buildTeam();
+      case 3: return _buildInfo();
       default: return const SizedBox();
     }
+  }
+
+  /// Le rayon du salon, vu par le client (§3.9).
+  ///
+  /// Les produits épuisés restent listés, grisés : savoir que le salon les
+  /// vend vaut mieux que de ne rien voir, et le badge évite le déplacement
+  /// inutile.
+  Widget _buildProducts() {
+    if (_products.isEmpty) {
+      return const AppEmpty(
+        emoji: '🧴',
+        title: 'ما فماش منتجات',
+        subtitle: 'هالصالون مازال ما عرضش منتجات للبيع.',
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+      child: Column(children: [
+        for (final produit in _products)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: ProductCard(product: produit),
+          ),
+        const SizedBox(height: 4),
+        Text('الشراء يصير في الصالون',
+            style: AppTextStyle.dmSans(size: 11, color: AppColors.sub)),
+      ]),
+    );
   }
 
   Widget _buildServices() {
