@@ -57,6 +57,12 @@ class ApiClient {
       _send(() => _http.post(_uri(path, query),
           headers: _headers(), body: body == null ? null : jsonEncode(body)));
 
+  /// `PUT` pour les ressources qu'on remplace en entier — un profil tient dans
+  /// deux champs, il n'y a rien à corriger partiellement.
+  Future<dynamic> put(String path, {Object? body, Map<String, dynamic>? query}) =>
+      _send(() => _http.put(_uri(path, query),
+          headers: _headers(), body: body == null ? null : jsonEncode(body)));
+
   Future<dynamic> patch(String path, {Object? body, Map<String, dynamic>? query}) =>
       _send(() => _http.patch(_uri(path, query),
           headers: _headers(), body: body == null ? null : jsonEncode(body)));

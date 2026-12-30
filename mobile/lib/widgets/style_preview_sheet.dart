@@ -23,12 +23,19 @@ class StylePreviewSheet extends StatefulWidget {
     required this.styleName,
     required this.styleLabel,
     this.details = '',
+    this.presentationLabel = '',
     this.selfie,
   });
 
   final String styleName;
   final String styleLabel;
   final String details;
+
+  /// Le style de présentation utilisé pour dessiner l'illustration, tel que la
+  /// personne l'a choisi. Affiché, pas modifiable ici : il se change dans le
+  /// parcours Beauty, et un sélecteur dans cette feuille redonnerait à l'image
+  /// le droit de contredire le profil.
+  final String presentationLabel;
 
   /// Le selfie déjà analysé. Sans lui, seul l'aperçu générique est proposé.
   final File? selfie;
@@ -38,6 +45,7 @@ class StylePreviewSheet extends StatefulWidget {
     required String styleName,
     required String styleLabel,
     String details = '',
+    String presentationLabel = '',
     File? selfie,
   }) {
     return showModalBottomSheet(
@@ -48,6 +56,7 @@ class StylePreviewSheet extends StatefulWidget {
         styleName: styleName,
         styleLabel: styleLabel,
         details: details,
+        presentationLabel: presentationLabel,
         selfie: selfie,
       ),
     );
@@ -63,7 +72,6 @@ class _StylePreviewSheetState extends State<StylePreviewSheet> {
   bool _loading = true;
   bool _tryingOn = false;
   String? _error;
-  String _gender = 'male';
 
   @override
   void initState() {
@@ -76,7 +84,6 @@ class _StylePreviewSheetState extends State<StylePreviewSheet> {
     try {
       final url = await context.read<StyleDnaRepository>().preview(
             style: widget.styleName,
-            gender: _gender,
             details: widget.details,
           );
       if (!mounted) return;
@@ -163,7 +170,8 @@ class _StylePreviewSheetState extends State<StylePreviewSheet> {
               style: AppTextStyle.dmSans(size: 12, color: AppColors.red)),
         ],
         const SizedBox(height: 16),
-        if (_tryOnImage == null) _buildGenderToggle(),
+        if (_tryOnImage == null && widget.presentationLabel.isNotEmpty)
+          _buildPresentationNote(),
         if (widget.selfie != null && _tryOnImage == null) ...[
           const SizedBox(height: 12),
           SizedBox(
@@ -244,37 +252,27 @@ class _StylePreviewSheetState extends State<StylePreviewSheet> {
   }
 
   /// L'illustration dépend du genre : une même coupe ne se rend pas pareil.
-  Widget _buildGenderToggle() {
-    const labels = {'male': 'راجل', 'female': 'مرا'};
+  /// Rappelle sur quel style de présentation l'illustration a été dessinée.
+  ///
+  /// À la place de l'ancien sélecteur « راجل / مرا » : il demandait le genre à
+  /// chaque aperçu, démarrait sur « راجل », et pouvait contredire le choix déjà
+  /// fait par la personne.
+  Widget _buildPresentationNote() {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
-      children: labels.entries.map((entry) {
-        final active = _gender == entry.key;
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: GestureDetector(
-            onTap: active
-                ? null
-                : () {
-                    setState(() => _gender = entry.key);
-                    _loadPreview();
-                  },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
-              decoration: BoxDecoration(
-                color: active ? AppColors.gold : AppColors.card2,
-                borderRadius: BorderRadius.circular(50),
-              ),
-              child: Text(entry.value,
-                  style: AppTextStyle.dmSans(
-                    size: 13,
-                    color: active ? Colors.black : AppColors.sub,
-                    weight: active ? FontWeight.w700 : FontWeight.w400,
-                  )),
-            ),
+      children: [
+        const Icon(Icons.person_outline_rounded, size: 14, color: AppColors.sub),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            'الستايل: ${widget.presentationLabel}',
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTextStyle.dmSans(size: 11, color: AppColors.sub),
           ),
-        );
-      }).toList(),
+        ),
+      ],
     );
   }
 }

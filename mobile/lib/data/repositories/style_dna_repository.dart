@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -35,18 +36,67 @@ class StyleDnaRepository {
     }
   }
 
+  /// Le style de présentation choisi par la personne, ou `null` si elle n'a pas
+  /// encore choisi — l'app pose alors la question avant toute analyse.
+  Future<BeautyProfile?> profile() async {
+    final data = await _api.get('/style-dna/profile');
+    if (data == null) return null;
+    return BeautyProfile.fromJson(Map<String, dynamic>.from(data as Map));
+  }
+
+  /// Modifiable à tout moment : c'est une préférence, pas une inscription.
+  Future<BeautyProfile> setProfile({
+    required String presentation,
+    String customLabel = '',
+  }) async {
+    final data = await _api.put(
+      '/style-dna/profile',
+      body: {'presentation': presentation, 'custom_label': customLabel},
+    ) as Map<String, dynamic>;
+    return BeautyProfile.fromJson(data);
+  }
+
+  /// Droit à l'effacement : c'est la seule donnée que la fonctionnalité garde —
+  /// ni les photos ni les analyses ne sont stockées.
+  Future<void> deleteProfile() => _api.delete('/style-dna/profile');
+
+  /// Ce qu'on peut essayer. La liste vient du serveur : ajouter un objectif ne
+  /// doit pas demander une mise à jour sur le store.
+  Future<List<BeautyGoal>> goals() async {
+    final data = await _api.get('/style-dna/goals') as List;
+    return data
+        .map((e) => BeautyGoal.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+  }
+
+  /// Les questions utiles à ces objectifs, sans doublon entre eux.
+  ///
+  /// Déterministes côté serveur : afficher le formulaire ne coûte ni attente ni
+  /// appel facturé.
+  Future<List<BeautyQuestion>> questions(List<String> goals) async {
+    if (goals.isEmpty) return const [];
+    final data = await _api.get(
+      '/style-dna/questions',
+      query: {'goals': goals.join(',')},
+    ) as List;
+    return data
+        .map((e) => BeautyQuestion.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+  }
+
   /// Illustration de référence d'une coupe, sur un visage générique.
   ///
   /// Aucune donnée personnelle n'est envoyée : c'est le rendu que l'on peut
-  /// montrer sans rien demander au client.
+  /// montrer sans rien demander au client. Le style de présentation n'est plus
+  /// un paramètre — le serveur le lit dans le profil, justement pour qu'aucun
+  /// appelant ne puisse retomber sur une valeur par défaut.
   Future<String> preview({
     required String style,
-    String gender = 'male',
     String details = '',
   }) async {
     final data = await _api.postForm(
       '/style-dna/preview',
-      fields: {'style': style, 'gender': gender, 'details': details},
+      fields: {'style': style, 'details': details},
       timeout: _imageTimeout,
     ) as Map<String, dynamic>;
     return data['url']?.toString() ?? '';
@@ -77,10 +127,18 @@ class StyleDnaRepository {
         timeout: _imageTimeout,
       );
 
-  /// Avec [lat]/[lng], le serveur relie chaque coupe aux coiffeurs qui savent
-  /// la faire autour du client. Sans position, l'analyse reste un conseil.
+  /// Avec [lat]/[lng], le serveur relie chaque proposition réservable aux
+  /// salons qui savent la faire autour du client. Sans position, l'analyse
+  /// reste un conseil.
+  ///
+  /// [goals] dit ce que la personne veut essayer, et [answers] ce qu'elle a
+  /// répondu au questionnaire. Sans eux, le modèle ramène tout à une coupe de
+  /// cheveux — c'était le comportement d'avant.
   Future<StyleDnaResult> analyze(
     File selfie, {
+    List<String> goals = const [],
+    String? occasion,
+    Map<String, List<String>> answers = const {},
     String hint = '',
     double? lat,
     double? lng,
@@ -93,6 +151,11 @@ class StyleDnaRepository {
       filename: 'selfie.jpg',
       contentType: _contentTypeOf(selfie.path),
       fields: {
+        if (goals.isNotEmpty) 'goals': goals.join(','),
+        if (occasion != null && occasion.isNotEmpty) 'occasion': occasion,
+        // Un choix unique reste une liste d'un élément : le serveur accepte les
+        // deux, et une seule forme évite d'avoir à distinguer ici.
+        if (answers.isNotEmpty) 'answers': jsonEncode(answers),
         if (hint.trim().isNotEmpty) 'hint': hint.trim(),
         if (lat != null && lng != null) 'lat': '$lat',
         if (lat != null && lng != null) 'lng': '$lng',
@@ -115,6 +178,232 @@ class StyleDnaRepository {
     if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
     return 'application/octet-stream';
   }
+}
+
+/// Les styles de présentation, tels que le serveur les nomme.
+///
+/// Choisis par la personne, jamais déduits de son visage : se tromper là-dessus
+/// blesse, et l'app retombait auparavant sur « rجالي » pour tout le monde.
+class Presentation {
+  static const feminine = 'feminine';
+  static const masculine = 'masculine';
+  static const mixed = 'mixed';
+  static const custom = 'custom';
+
+  static const all = [feminine, masculine, mixed, custom];
+
+  static const labelsAr = {
+    feminine: 'نسائي',
+    masculine: 'رجالي',
+    mixed: 'مشترك',
+    custom: 'شخصي',
+  };
+
+  static const emojis = {
+    feminine: '💃',
+    masculine: '🧔',
+    mixed: '🌓',
+    custom: '✍️',
+  };
+}
+
+/// Les occasions. Facultatif, mais ça change tout le conseil : un brushing de
+/// tous les jours n'est pas un brushing de mariage.
+class BeautyOccasion {
+  static const all = ['daily', 'wedding', 'engagement', 'evening', 'interview'];
+
+  static const labelsAr = {
+    'daily': 'كل نهار',
+    'wedding': 'عرس',
+    'engagement': 'خطوبة',
+    'evening': 'سهرة',
+    'interview': 'مقابلة خدمة',
+  };
+}
+
+class BeautyProfile {
+  final String presentation;
+  final String customLabel;
+  final DateTime? tryonConsentAt;
+
+  const BeautyProfile({
+    required this.presentation,
+    this.customLabel = '',
+    this.tryonConsentAt,
+  });
+
+  String get labelAr => presentation == Presentation.custom && customLabel.isNotEmpty
+      ? customLabel
+      : (Presentation.labelsAr[presentation] ?? presentation);
+
+  factory BeautyProfile.fromJson(Map<String, dynamic> json) => BeautyProfile(
+        presentation: json['presentation']?.toString() ?? '',
+        customLabel: json['custom_label']?.toString() ?? '',
+        tryonConsentAt: DateTime.tryParse(json['tryon_consent_at']?.toString() ?? ''),
+      );
+}
+
+/// Ce que la personne peut vouloir essayer.
+class BeautyGoal {
+  final String value;
+  final String labelAr;
+
+  /// Faux pour « tenue » : aucun salon ne vend de vêtements. L'écran l'affiche
+  /// alors comme une inspiration, sans bouton de réservation.
+  final bool bookable;
+
+  const BeautyGoal({
+    required this.value,
+    this.labelAr = '',
+    this.bookable = true,
+  });
+
+  factory BeautyGoal.fromJson(Map<String, dynamic> json) => BeautyGoal(
+        value: json['value']?.toString() ?? '',
+        labelAr: json['label_ar']?.toString() ?? '',
+        bookable: json['bookable'] != false,
+      );
+
+  static const emojis = {
+    'haircut': '✂️',
+    'beard': '🪒',
+    'brushing': '💨',
+    'hairstyle': '🎀',
+    'hair_color': '🎨',
+    'highlights': '✨',
+    'makeup': '💄',
+    'beauty': '🧖',
+    'fashion': '👗',
+  };
+
+  String get emoji => emojis[value] ?? '🧬';
+}
+
+class BeautyOption {
+  final String value;
+  final String labelAr;
+  const BeautyOption({required this.value, this.labelAr = ''});
+
+  factory BeautyOption.fromJson(Map<String, dynamic> json) => BeautyOption(
+        value: json['value']?.toString() ?? '',
+        labelAr: json['label_ar']?.toString() ?? '',
+      );
+}
+
+class BeautyQuestion {
+  final String key;
+  final String labelAr;
+
+  /// Vrai quand plusieurs réponses se cumulent (« les yeux » *et* « les lèvres »).
+  final bool multi;
+  final List<BeautyOption> options;
+
+  const BeautyQuestion({
+    required this.key,
+    this.labelAr = '',
+    this.multi = false,
+    this.options = const [],
+  });
+
+  factory BeautyQuestion.fromJson(Map<String, dynamic> json) => BeautyQuestion(
+        key: json['key']?.toString() ?? '',
+        labelAr: json['label_ar']?.toString() ?? '',
+        multi: json['multi'] == true,
+        options: ((json['options'] as List?) ?? const [])
+            .map((e) => BeautyOption.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+      );
+}
+
+/// Ce que le modèle a vu, pas ce qu'il a déduit de la personne.
+///
+/// La longueur et la texture des cheveux sont nécessaires à la prestation : on
+/// ne propose pas un chignon à quelqu'un qui a les cheveux ras. Le genre,
+/// l'âge et l'origine ne le sont pas, et n'ont aucun champ ici.
+class HairObservation {
+  final String hairLength;
+  final String hairTexture;
+  final String hairColorAr;
+  final String beard;
+
+  const HairObservation({
+    this.hairLength = 'unknown',
+    this.hairTexture = 'unknown',
+    this.hairColorAr = '',
+    this.beard = 'not_visible',
+  });
+
+  static const _lengths = {
+    'very_short': 'قصير برشا',
+    'short': 'قصير',
+    'medium': 'متوسط',
+    'long': 'طويل',
+  };
+  static const _textures = {
+    'straight': 'أملس',
+    'wavy': 'مموّج',
+    'curly': 'مجعّد',
+    'coily': 'كرزي',
+  };
+  static const _beards = {
+    'none': 'بلا لحية',
+    'stubble': 'لحية خفيفة',
+    'medium': 'لحية متوسطة',
+    'full': 'لحية كاملة',
+  };
+
+  /// Ce qui est affichable, dans l'ordre. Un champ `unknown` est tu : une photo
+  /// de trois quarts ne montre pas tout, et afficher « inconnu » n'aide pas.
+  List<String> get chipsAr => [
+        if (_lengths[hairLength] != null) _lengths[hairLength]!,
+        if (_textures[hairTexture] != null) _textures[hairTexture]!,
+        if (hairColorAr.trim().isNotEmpty) hairColorAr.trim(),
+        if (_beards[beard] != null) _beards[beard]!,
+      ];
+
+  factory HairObservation.fromJson(Map<String, dynamic> json) => HairObservation(
+        hairLength: json['hair_length']?.toString() ?? 'unknown',
+        hairTexture: json['hair_texture']?.toString() ?? 'unknown',
+        hairColorAr: json['hair_color_ar']?.toString() ?? '',
+        beard: json['beard']?.toString() ?? 'not_visible',
+      );
+}
+
+/// La réponse à **un** objectif. Deux objectifs donnent deux sections, pas une
+/// moyenne des deux.
+class GoalRecommendation {
+  final String goal;
+  final String titleAr;
+  final String adviceAr;
+  final List<StyleSuggestion> items;
+  final List<String> avoidAr;
+
+  /// Faux pour une tenue : rien à réserver, et inventer un salon serait pire
+  /// que ne rien proposer.
+  final bool bookable;
+
+  const GoalRecommendation({
+    required this.goal,
+    this.titleAr = '',
+    this.adviceAr = '',
+    this.items = const [],
+    this.avoidAr = const [],
+    this.bookable = true,
+  });
+
+  String get emoji => BeautyGoal.emojis[goal] ?? '🧬';
+
+  factory GoalRecommendation.fromJson(Map<String, dynamic> json) => GoalRecommendation(
+        goal: json['goal']?.toString() ?? '',
+        titleAr: json['title_ar']?.toString() ?? '',
+        adviceAr: json['advice_ar']?.toString() ?? '',
+        items: ((json['items'] as List?) ?? const [])
+            .map((e) => StyleSuggestion.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+        avoidAr:
+            ((json['avoid_ar'] as List?) ?? const []).map((e) => e.toString()).toList(),
+        bookable: json['bookable'] != false,
+      );
 }
 
 /// Ce que le serveur sait faire — chaque fournisseur est optionnel.
@@ -214,6 +503,15 @@ class StyleDnaResult {
   final String shapeLabelAr;
   final double confidence;
   final String analysisAr;
+
+  /// Les éléments visibles utiles à la prestation.
+  final HairObservation observation;
+
+  /// Une entrée par objectif demandé, dans l'ordre demandé.
+  final List<GoalRecommendation> recommendations;
+
+  /// Vue à plat des propositions réservables — c'est elle qui porte les
+  /// correspondances au catalogue. Les objectifs non réservables n'y sont pas.
   final List<StyleSuggestion> styles;
   final List<String> avoidAr;
   final String model;
@@ -228,6 +526,8 @@ class StyleDnaResult {
     this.shapeLabelAr = '',
     this.confidence = 0,
     this.analysisAr = '',
+    this.observation = const HairObservation(),
+    this.recommendations = const [],
     this.styles = const [],
     this.avoidAr = const [],
     this.model = '',
@@ -244,6 +544,14 @@ class StyleDnaResult {
         shapeLabelAr: json['shape_label_ar']?.toString() ?? '',
         confidence: (json['confidence'] as num?)?.toDouble() ?? 0,
         analysisAr: json['analysis_ar']?.toString() ?? '',
+        observation: HairObservation.fromJson(
+          Map<String, dynamic>.from((json['observation'] as Map?) ?? const {}),
+        ),
+        recommendations: (json['recommendations'] as List?)
+                ?.map((e) =>
+                    GoalRecommendation.fromJson(Map<String, dynamic>.from(e as Map)))
+                .toList() ??
+            const [],
         styles: (json['styles'] as List?)
                 ?.map((e) => StyleSuggestion.fromJson(Map<String, dynamic>.from(e as Map)))
                 .toList() ??

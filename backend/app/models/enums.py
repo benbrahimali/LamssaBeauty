@@ -145,6 +145,50 @@ class PromotionTarget(str, Enum):
     SERVICE = "service"
 
 
+class PresentationStyle(str, Enum):
+    """Style de présentation, **choisi par la personne** (§2.4).
+
+    Jamais déduit d'un visage. Déduire le genre de quelqu'un sur une photo,
+    c'est se tromper tôt ou tard, et se tromper là-dessus blesse. L'ancien
+    système n'avait même pas ce champ : il retombait sur « homme » par défaut,
+    et une cliente recevait l'illustration d'un homme.
+
+    Le modèle peut regarder des cheveux et une barbe — ce sont les éléments
+    nécessaires à la prestation. Il ne qualifie pas la personne.
+    """
+    FEMININE = "feminine"
+    MASCULINE = "masculine"
+    MIXED = "mixed"
+    CUSTOM = "custom"      # la personne décrit elle-même ce qu'elle veut voir
+
+
+class StyleGoal(str, Enum):
+    """Ce que la personne veut essayer (§2.4).
+
+    Sans ce champ, toute demande devenait une coupe de cheveux : quelqu'un qui
+    voulait un brushing pour un mariage recevait des conseils de dégradé.
+    """
+    HAIRCUT = "haircut"
+    BEARD = "beard"
+    BRUSHING = "brushing"
+    HAIRSTYLE = "hairstyle"
+    HAIR_COLOR = "hair_color"
+    HIGHLIGHTS = "highlights"
+    MAKEUP = "makeup"
+    BEAUTY = "beauty"
+    FASHION = "fashion"    # inspiration seule : aucun salon ne vend une tenue
+
+
+class Occasion(str, Enum):
+    """Pour quoi faire. Facultatif, mais il change tout le conseil : un
+    brushing de tous les jours n'est pas un brushing de mariage."""
+    DAILY = "daily"
+    WEDDING = "wedding"
+    ENGAGEMENT = "engagement"
+    EVENING = "evening"
+    INTERVIEW = "interview"
+
+
 class StockReason(str, Enum):
     """Pourquoi le stock a bougé (§3.9).
 

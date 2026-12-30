@@ -14,7 +14,18 @@ import '../widgets/style_preview_sheet.dart';
 import '../widgets/common_widgets.dart';
 
 // ── Step enum ────────────────────────────────────────────────────
-enum _DnaStep { intro, upload, scanning, results, error }
+/// Le parcours. `presentation` n'apparaît qu'une fois : une fois le style
+/// choisi il est gardé, et on enchaîne directement sur les objectifs.
+enum _DnaStep {
+  intro,
+  presentation,
+  goals,
+  questions,
+  upload,
+  scanning,
+  results,
+  error,
+}
 
 /// Style DNA (§2.4 « Could », §8.5) — analyse d'un selfie par un modèle vision.
 ///
@@ -40,6 +51,22 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
   File? _selfie;
   StyleDnaResult? _result;
   String _error = '';
+
+  /// Le style de présentation choisi par la personne. Null tant qu'elle n'a pas
+  /// répondu — et dans ce cas on lui demande au lieu de deviner.
+  BeautyProfile? _profile;
+  String _presentation = '';
+  final _customCtrl = TextEditingController();
+
+  List<BeautyGoal> _catalogue = const [];
+  final Set<String> _selectedGoals = {};
+
+  List<BeautyQuestion> _questions = const [];
+  final Map<String, List<String>> _answers = {};
+  String? _occasion;
+  final _hintCtrl = TextEditingController();
+
+  bool _busy = false;
 
   // Animations
   late AnimationController _pulseCtrl;
@@ -67,10 +94,95 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
 
   @override
   void dispose() {
+    _customCtrl.dispose();
+    _hintCtrl.dispose();
     _pulseCtrl.dispose();
     _scanCtrl.dispose();
     _revealCtrl.dispose();
     super.dispose();
+  }
+
+  /// Entrée du parcours : on repart du profil déjà choisi, ou on le demande.
+  ///
+  /// L'ancien écran passait directement à la photo, et le genre était décidé
+  /// trois niveaux plus bas, dans un paramètre par défaut.
+  Future<void> _openFlow() async {
+    setState(() => _busy = true);
+    try {
+      final repo = context.read<StyleDnaRepository>();
+      final profil = await repo.profile();
+      final catalogue = await repo.goals();
+      if (!mounted) return;
+      setState(() {
+        _profile = profil;
+        _presentation = profil?.presentation ?? '';
+        _customCtrl.text = profil?.customLabel ?? '';
+        _catalogue = catalogue;
+        _busy = false;
+        _step = profil == null ? _DnaStep.presentation : _DnaStep.goals;
+      });
+    } on ApiException catch (e) {
+      if (mounted) _fail(e.message);
+    }
+  }
+
+  Future<void> _savePresentation() async {
+    if (_presentation.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      final profil = await context.read<StyleDnaRepository>().setProfile(
+            presentation: _presentation,
+            customLabel: _customCtrl.text.trim(),
+          );
+      if (!mounted) return;
+      setState(() {
+        _profile = profil;
+        _busy = false;
+        _step = _DnaStep.goals;
+      });
+    } on ApiException catch (e) {
+      if (mounted) _fail(e.message);
+    }
+  }
+
+  /// Charge les questions des objectifs cochés.
+  ///
+  /// Le serveur ne renvoie que celles qui servent, sans doublon : une longueur
+  /// de cheveux demandée par quatre objectifs n'est posée qu'une fois. Et si
+  /// aucun objectif n'en appelle, on passe directement à la photo plutôt que
+  /// d'afficher un écran vide.
+  Future<void> _loadQuestions() async {
+    setState(() => _busy = true);
+    try {
+      final questions = await context
+          .read<StyleDnaRepository>()
+          .questions(_selectedGoals.toList());
+      if (!mounted) return;
+      // Une réponse à une question qui n'est plus posée n'a plus de sens.
+      _answers.removeWhere((cle, _) => !questions.any((q) => q.key == cle));
+      setState(() {
+        _questions = questions;
+        _busy = false;
+        _step = questions.isEmpty ? _DnaStep.upload : _DnaStep.questions;
+      });
+    } on ApiException catch (e) {
+      if (mounted) _fail(e.message);
+    }
+  }
+
+  void _toggleAnswer(BeautyQuestion question, String value) {
+    setState(() {
+      final actuelles = _answers[question.key] ?? const <String>[];
+      if (!question.multi) {
+        // Choix unique : recocher le même choix le décoche, sinon on remplace.
+        _answers[question.key] = actuelles.contains(value) ? [] : [value];
+      } else if (actuelles.contains(value)) {
+        _answers[question.key] = [...actuelles]..remove(value);
+      } else {
+        _answers[question.key] = [...actuelles, value];
+      }
+      if (_answers[question.key]!.isEmpty) _answers.remove(question.key);
+    });
   }
 
   Future<void> _pickImage(ImageSource source) async {
@@ -133,12 +245,19 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
       final salons = context.read<SalonsController>();
       final result = await context.read<StyleDnaRepository>().analyze(
             selfie,
+            goals: _selectedGoals.toList(),
+            occasion: _occasion,
+            answers: _answers,
+            hint: _hintCtrl.text,
             lat: salons.lat,
             lng: salons.lng,
           );
       if (!mounted) return;
 
-      if (!result.faceDetected || result.styles.isEmpty) {
+      // `styles` ne contient que le réservable : une demande d'inspiration
+      // vestimentaire le laisse vide alors que l'analyse a bien abouti.
+      if (!result.faceDetected ||
+          (result.recommendations.isEmpty && result.styles.isEmpty)) {
         _fail('ما لقيناش وجه واضح في الصورة. صوّر وجهك من قدّام في ضوء مليح.');
         return;
       }
@@ -178,6 +297,9 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
   Widget _buildStep() {
     switch (_step) {
       case _DnaStep.intro:   return _buildIntro();
+      case _DnaStep.presentation: return _buildPresentation();
+      case _DnaStep.goals:   return _buildGoals();
+      case _DnaStep.questions: return _buildQuestions();
       case _DnaStep.upload:  return _buildUpload();
       case _DnaStep.scanning: return _buildScanning();
       case _DnaStep.results:  return _buildResults();
@@ -227,6 +349,340 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
     );
   }
 
+  // ── Étape — Style de présentation ──────────────────────────────
+  /// La question est posée, jamais déduite (§9).
+  ///
+  /// Avant, personne ne la posait : `gender` valait `"male"` par défaut dans le
+  /// dépôt, dans la route et dans le service d'images, et une cliente recevait
+  /// l'illustration d'un homme. Le choix est volontaire et se rechange à tout
+  /// moment depuis cet écran.
+  Widget _buildPresentation() {
+    final perso = _presentation == Presentation.custom;
+    return Column(
+      key: const ValueKey('presentation'),
+      children: [
+        _buildBackHeader('ستايلك'),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('كيفاش تحب نوريوك؟',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.playfairDisplay(
+                    fontSize: 24, fontWeight: FontWeight.w700, color: AppColors.text,
+                  )),
+              const SizedBox(height: 10),
+              Text(
+                'نسألوك، ما نحزروش. تنجم تبدّلو وقتاش ما تحب.',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.sub, height: 1.6),
+              ),
+              const SizedBox(height: 24),
+              ...Presentation.all.map((value) => _buildChoiceCard(
+                    emoji: Presentation.emojis[value] ?? '🧬',
+                    label: Presentation.labelsAr[value] ?? value,
+                    selected: _presentation == value,
+                    onTap: () => setState(() => _presentation = value),
+                  )),
+              if (perso) ...[
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _customCtrl,
+                  maxLength: 60,
+                  style: GoogleFonts.dmSans(fontSize: 14, color: AppColors.text),
+                  decoration: InputDecoration(
+                    hintText: 'وصف ستايلك بكلماتك',
+                    hintStyle: GoogleFonts.dmSans(fontSize: 13, color: AppColors.sub),
+                    filled: true,
+                    fillColor: AppColors.card,
+                    counterText: '',
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: AppColors.border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: AppColors.border),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 24),
+              GoldButton(
+                text: _busy ? '...' : 'كمّل',
+                enabled: _presentation.isNotEmpty && !_busy,
+                onPressed: _presentation.isEmpty || _busy ? null : _savePresentation,
+              ),
+              const SizedBox(height: 12),
+              Text('✅ ما نحفظو لا تصاور لا نتائج — كان هالاختيار',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.dmSans(fontSize: 11, color: AppColors.sub)),
+            ]),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ── Étape — Les objectifs ──────────────────────────────────────
+  /// Ce que la personne veut essayer, et rien d'autre.
+  ///
+  /// Sans cette étape, toute demande ressortait en conseils de coupe : qui
+  /// voulait un brushing de mariage recevait un dégradé.
+  Widget _buildGoals() {
+    return Column(
+      key: const ValueKey('goals'),
+      children: [
+        _buildBackHeader('شنوّا تحب تجرّب؟'),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('تنجم تختار أكثر من حاجة',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.sub)),
+              const SizedBox(height: 20),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: _catalogue
+                    .map((goal) => _buildGoalChip(goal))
+                    .toList(),
+              ),
+              const SizedBox(height: 28),
+              GoldButton(
+                text: _busy ? '...' : 'كمّل',
+                enabled: _selectedGoals.isNotEmpty && !_busy,
+                onPressed:
+                    _selectedGoals.isEmpty || _busy ? null : _loadQuestions,
+              ),
+              const SizedBox(height: 14),
+              if (_profile != null)
+                Center(
+                  child: TextButton.icon(
+                    onPressed: () => setState(() => _step = _DnaStep.presentation),
+                    icon: const Icon(Icons.edit_outlined, size: 14, color: AppColors.sub),
+                    label: Text('ستايلك: ${_profile!.labelAr}',
+                        style: GoogleFonts.dmSans(fontSize: 12, color: AppColors.sub)),
+                  ),
+                ),
+            ]),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGoalChip(BeautyGoal goal) {
+    final selected = _selectedGoals.contains(goal.value);
+    return GestureDetector(
+      onTap: () => setState(() {
+        selected ? _selectedGoals.remove(goal.value) : _selectedGoals.add(goal.value);
+      }),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.gold.withValues(alpha: 0.16) : AppColors.card,
+          borderRadius: BorderRadius.circular(50),
+          border: Border.all(
+            color: selected ? AppColors.gold : AppColors.border,
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(goal.emoji, style: const TextStyle(fontSize: 15)),
+          const SizedBox(width: 7),
+          Text(goal.labelAr,
+              style: GoogleFonts.dmSans(
+                fontSize: 13,
+                color: selected ? AppColors.gold : AppColors.text,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              )),
+          // Dit tout de suite qu'il n'y a rien à réserver derrière, plutôt que
+          // de le découvrir au bout du parcours.
+          if (!goal.bookable) ...[
+            const SizedBox(width: 6),
+            Text('إلهام',
+                style: GoogleFonts.dmSans(fontSize: 9, color: AppColors.sub)),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  // ── Étape — Les questions utiles ───────────────────────────────
+  /// Uniquement les questions qu'appellent les objectifs cochés.
+  ///
+  /// Un maquillage ne demande pas la longueur des cheveux, et une longueur
+  /// demandée par quatre objectifs n'est posée qu'une fois.
+  Widget _buildQuestions() {
+    return Column(
+      key: const ValueKey('questions'),
+      children: [
+        _buildBackHeader('شوية تفاصيل'),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              ..._questions.map(_buildQuestionBlock),
+              _buildOccasionBlock(),
+              const SizedBox(height: 18),
+              Text('حاجة أخرى تحب تقولها؟',
+                  style: GoogleFonts.dmSans(
+                    fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.text,
+                  )),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _hintCtrl,
+                maxLines: 3,
+                maxLength: 280,
+                style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text),
+                decoration: InputDecoration(
+                  hintText: 'مثال: نحب نخلي الجوانب قصار',
+                  hintStyle: GoogleFonts.dmSans(fontSize: 13, color: AppColors.sub),
+                  filled: true,
+                  fillColor: AppColors.card,
+                  counterText: '',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: AppColors.border),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: AppColors.border),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              // Aucune question n'est obligatoire : la photo seule suffit à
+              // lancer l'analyse, les réponses ne font que l'affiner.
+              GoldButton(text: 'نكمّلو للتصويرة 📸', onPressed: () {
+                setState(() => _step = _DnaStep.upload);
+              }),
+            ]),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildQuestionBlock(BeautyQuestion question) {
+    final choisies = _answers[question.key] ?? const <String>[];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(question.labelAr,
+            style: GoogleFonts.dmSans(
+              fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.text,
+            )),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: question.options
+              .map((option) => _buildPill(
+                    label: option.labelAr,
+                    selected: choisies.contains(option.value),
+                    onTap: () => _toggleAnswer(question, option.value),
+                  ))
+              .toList(),
+        ),
+      ]),
+    );
+  }
+
+  /// L'occasion change tout le conseil : un brushing de tous les jours n'est
+  /// pas un brushing de mariage. Facultative — rien n'est coché d'avance.
+  Widget _buildOccasionBlock() {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('علاش؟ (اختياري)',
+          style: GoogleFonts.dmSans(
+            fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.text,
+          )),
+      const SizedBox(height: 10),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: BeautyOccasion.all
+            .map((value) => _buildPill(
+                  label: BeautyOccasion.labelsAr[value] ?? value,
+                  selected: _occasion == value,
+                  onTap: () => setState(
+                    () => _occasion = _occasion == value ? null : value,
+                  ),
+                ))
+            .toList(),
+      ),
+    ]);
+  }
+
+  Widget _buildPill({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.gold.withValues(alpha: 0.16) : AppColors.card,
+          borderRadius: BorderRadius.circular(50),
+          border: Border.all(color: selected ? AppColors.gold : AppColors.border),
+        ),
+        child: Text(label,
+            style: GoogleFonts.dmSans(
+              fontSize: 13,
+              color: selected ? AppColors.gold : AppColors.text,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+            )),
+      ),
+    );
+  }
+
+  Widget _buildChoiceCard({
+    required String emoji,
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+          decoration: BoxDecoration(
+            color: selected ? AppColors.gold.withValues(alpha: 0.1) : AppColors.card,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: selected ? AppColors.gold : AppColors.border,
+              width: selected ? 1.5 : 1,
+            ),
+          ),
+          child: Row(children: [
+            Text(emoji, style: const TextStyle(fontSize: 22)),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Text(label,
+                  style: GoogleFonts.dmSans(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.text,
+                  )),
+            ),
+            Icon(
+              selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+              size: 20,
+              color: selected ? AppColors.gold : AppColors.border,
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
   // ── Step 1 — Intro ─────────────────────────────────────────────
   Widget _buildIntro() {
     return Column(
@@ -255,7 +711,10 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
               // Feature list
               ..._introFeatures.map(_buildFeatureRow),
               const SizedBox(height: 36),
-              GoldButton(text: 'ابدأ الآن 🧬', onPressed: () => setState(() => _step = _DnaStep.upload)),
+              GoldButton(
+                text: _busy ? '...' : 'ابدأ الآن 🧬',
+                onPressed: _busy ? null : _openFlow,
+              ),
               const SizedBox(height: 14),
               Text('✅ خاصوصيتك محمية — الصورة ما تتحفظش',
                 style: GoogleFonts.dmSans(fontSize: 11, color: AppColors.sub)),
@@ -482,7 +941,12 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
             Container(width: 5, height: 5,
               decoration: const BoxDecoration(color: AppColors.gold, shape: BoxShape.circle)),
             const SizedBox(width: 8),
-            Text(t, style: GoogleFonts.dmSans(fontSize: 12, color: AppColors.sub)),
+            // Sur un écran de 360 dp le dernier conseil dépassait la rangée :
+            // il doit pouvoir passer à la ligne plutôt que déborder.
+            Expanded(
+              child: Text(t,
+                  style: GoogleFonts.dmSans(fontSize: 12, color: AppColors.sub)),
+            ),
           ]),
         )),
       ]),
@@ -673,8 +1137,15 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
               opacity: _reveal,
               child: Column(children: [
                 _buildResultHero(result),
-                _buildStyleSuggestions(result),
-                if (result.avoidAr.isNotEmpty) _buildAvoid(result),
+                // Une section par objectif demandé. Le repli sur la liste à
+                // plat couvre l'analyse libre, sans objectif coché : le serveur
+                // renvoie alors ce qu'il a observé, sans découpage.
+                if (result.recommendations.isNotEmpty)
+                  ...result.recommendations.map((r) => _buildGoalSection(result, r))
+                else ...[
+                  _buildStyleSuggestions(result),
+                  if (result.avoidAr.isNotEmpty) _buildAvoid(result),
+                ],
                 _buildRetryButton(),
               ]),
             ),
@@ -742,6 +1213,31 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
           Text(result.analysisAr, style: GoogleFonts.dmSans(
             fontSize: 12, color: AppColors.sub, height: 1.5,
           )),
+          // Ce que le modèle a vu, et uniquement ça : longueur, texture,
+          // couleur, barbe. Ce sont les éléments nécessaires à la prestation —
+          // on ne conseille pas un chignon sur des cheveux ras. Rien sur le
+          // genre, l'âge ou l'origine n'a de champ où apparaître.
+          if (result.observation.chipsAr.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: result.observation.chipsAr
+                  .map((texte) => Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: AppColors.card.withValues(alpha: 0.7),
+                          borderRadius: BorderRadius.circular(50),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: Text(texte,
+                            style: GoogleFonts.dmSans(
+                                fontSize: 10, color: AppColors.sub)),
+                      ))
+                  .toList(),
+            ),
+          ],
         ])),
       ]),
     );
@@ -753,6 +1249,78 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
     AppColors.gold, AppColors.pink, AppColors.teal, AppColors.gold2, AppColors.green,
   ];
   static const _emojis = ['✂️', '💈', '🔥', '✨', '🪒'];
+
+  /// La réponse à un objectif, avec ses propres propositions.
+  ///
+  /// Chaque objectif a sa section : fusionner un brushing et une coloration
+  /// dans une même liste rendrait les conseils illisibles, et c'est exactement
+  /// ce que faisait l'écran précédent.
+  Widget _buildGoalSection(StyleDnaResult result, GoalRecommendation reco) {
+    final titre = reco.titleAr.isNotEmpty ? reco.titleAr : reco.goal;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Text(reco.emoji, style: const TextStyle(fontSize: 16)),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(titre,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.playfairDisplay(
+                  fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.text,
+                )),
+          ),
+          // Dit franchement qu'il n'y a rien à réserver, au lieu de laisser
+          // croire qu'un salon vend des vêtements.
+          if (!reco.bookable) ...[
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppColors.card2,
+                borderRadius: BorderRadius.circular(50),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Text('إلهام فقط — ما تتحجزش',
+                  style: GoogleFonts.dmSans(fontSize: 9, color: AppColors.sub)),
+            ),
+          ],
+        ]),
+        if (reco.adviceAr.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(reco.adviceAr,
+              style: GoogleFonts.dmSans(
+                fontSize: 13, color: AppColors.sub, height: 1.6,
+              )),
+        ],
+        const SizedBox(height: 14),
+        ...List.generate(reco.items.length, (i) {
+          final item = reco.items[i];
+          return _StyleCard(
+            style: item,
+            matches: reco.bookable ? result.matchesFor(item) : const [],
+            accent: _accents[i % _accents.length],
+            emoji: reco.emoji,
+            onBook: reco.bookable ? widget.onGoStaff : null,
+            onPreview: _imagesAvailable ? () => _openPreview(item) : null,
+          );
+        }),
+        if (reco.avoidAr.isNotEmpty) _buildAvoidList(reco.avoidAr),
+      ]),
+    );
+  }
+
+  void _openPreview(StyleSuggestion item) {
+    StylePreviewSheet.show(
+      context,
+      styleName: item.name,
+      styleLabel: item.nameAr.isNotEmpty ? item.nameAr : item.name,
+      details: item.descriptionAr,
+      presentationLabel: _profile?.labelAr ?? '',
+      selfie: _selfie,
+    );
+  }
 
   Widget _buildStyleSuggestions(StyleDnaResult result) {
     return Padding(
@@ -766,25 +1334,20 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
           accent: _accents[i % _accents.length],
           emoji: _emojis[i % _emojis.length],
           onBook: widget.onGoStaff,
-          onPreview: _imagesAvailable
-              ? () => StylePreviewSheet.show(
-                    context,
-                    styleName: result.styles[i].name,
-                    styleLabel: result.styles[i].nameAr.isNotEmpty
-                        ? result.styles[i].nameAr
-                        : result.styles[i].name,
-                    details: result.styles[i].descriptionAr,
-                    selfie: _selfie,
-                  )
-              : null,
+          onPreview: _imagesAvailable ? () => _openPreview(result.styles[i]) : null,
         )),
       ]),
     );
   }
 
-  Widget _buildAvoid(StyleDnaResult result) {
+  Widget _buildAvoid(StyleDnaResult result) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
+        child: _buildAvoidList(result.avoidAr),
+      );
+
+  Widget _buildAvoidList(List<String> items) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
+      padding: const EdgeInsets.only(top: 6),
       child: Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
@@ -797,7 +1360,7 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
             fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.red,
           )),
           const SizedBox(height: 8),
-          ...result.avoidAr.map((item) => Padding(
+          ...items.map((item) => Padding(
             padding: const EdgeInsets.only(bottom: 4),
             child: Text('• $item', style: GoogleFonts.dmSans(
               fontSize: 12, color: AppColors.sub, height: 1.5,
@@ -841,19 +1404,41 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
     );
   }
 
+  /// Le retour suit le parcours, pas une règle globale.
+  ///
+  /// Revenir de la photo doit ramener au questionnaire — sauf quand les
+  /// objectifs choisis n'en appelaient aucun, auquel cas cet écran n'a jamais
+  /// été affiché et y renvoyer serait un cul-de-sac.
+  _DnaStep _previousStep() {
+    switch (_step) {
+      case _DnaStep.intro:
+        return _DnaStep.intro;
+      case _DnaStep.presentation:
+        return _DnaStep.intro;
+      case _DnaStep.goals:
+        return _DnaStep.intro;
+      case _DnaStep.questions:
+        return _DnaStep.goals;
+      case _DnaStep.upload:
+        return _questions.isEmpty ? _DnaStep.goals : _DnaStep.questions;
+      case _DnaStep.scanning:
+      case _DnaStep.results:
+      case _DnaStep.error:
+        return _DnaStep.upload;
+    }
+  }
+
   Widget _buildBackHeader(String title) {
     return Container(
       padding: EdgeInsets.fromLTRB(16, MediaQuery.of(context).padding.top + 14, 16, 16),
       child: Row(children: [
         GestureDetector(
-          onTap: _step == _DnaStep.intro ? widget.onBack : () {
-            setState(() {
-              _step = _step == _DnaStep.results || _step == _DnaStep.scanning
-                  ? _DnaStep.upload
-                  : _DnaStep.intro;
-              _scanProgress = 0;
-            });
-          },
+          onTap: _step == _DnaStep.intro
+              ? widget.onBack
+              : () => setState(() {
+                    _step = _previousStep();
+                    _scanProgress = 0;
+                  }),
           child: Container(
             width: 40, height: 40,
             decoration: BoxDecoration(
@@ -864,10 +1449,20 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
           ),
         ),
         const SizedBox(width: 14),
-        Text(title, style: GoogleFonts.playfairDisplay(
-          fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.text,
-        )),
-        const Spacer(),
+        // `Expanded` plutôt qu'un `Text` libre suivi d'un `Spacer` : un titre
+        // long (« شنوّا تحب تجرّب؟ ») débordait la rangée de 6 px sur un écran
+        // de 360 dp, et un débordement finit par corrompre l'arbre.
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.playfairDisplay(
+              fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.text,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(

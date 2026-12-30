@@ -260,8 +260,22 @@ void main() {
       expect(status.images, isA<bool>());
     });
 
+    test('sans style de présentation choisi, l’aperçu est refusé en 400',
+        () async {
+      await login(clientPhone);
+      await styleDna.deleteProfile();
+
+      // Le serveur ne choisit jamais à la place de la personne : il préfère
+      // refuser plutôt que dessiner un homme par défaut.
+      await expectLater(
+        styleDna.preview(style: 'Fade'),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 400)),
+      );
+    });
+
     test('sans clé serveur, l’aperçu échoue proprement en 503', () async {
       await login(clientPhone);
+      await styleDna.setProfile(presentation: Presentation.masculine);
       final status = await styleDna.status();
       if (status.images) return; // clé présente : rien à vérifier ici
 
@@ -535,8 +549,63 @@ void main() {
       expect(await styleDna.isAvailable(), isA<bool>());
     });
 
+    test('le style de présentation est choisi, pas déduit', () async {
+      await login(clientPhone);
+
+      // Première visite : rien n'est présumé.
+      await styleDna.deleteProfile();
+      expect(await styleDna.profile(), isNull);
+
+      final enregistre = await styleDna.setProfile(
+        presentation: Presentation.feminine,
+      );
+      expect(enregistre.presentation, Presentation.feminine);
+      expect((await styleDna.profile())?.presentation, Presentation.feminine);
+
+      // Modifiable à tout moment — c'est une préférence, pas une inscription.
+      await styleDna.setProfile(
+        presentation: Presentation.custom,
+        customLabel: 'ستيل أندروجين',
+      );
+      expect((await styleDna.profile())?.customLabel, 'ستيل أندروجين');
+
+      // Droit à l'effacement : c'est la seule donnée que le module garde.
+      await styleDna.deleteProfile();
+      expect(await styleDna.profile(), isNull);
+    });
+
+    test('les objectifs et leurs questions viennent du serveur', () async {
+      await login(clientPhone);
+
+      final objectifs = await styleDna.goals();
+      expect(objectifs, isNotEmpty);
+      // Une tenue n'est pas réservable : aucun salon ne vend de vêtements.
+      expect(objectifs.firstWhere((g) => g.value == 'fashion').bookable, isFalse);
+
+      // Seulement ce qu'appelle l'objectif choisi : un maquillage ne demande
+      // pas la longueur des cheveux.
+      final questions = await styleDna.questions(['makeup']);
+      expect(questions, isNotEmpty);
+      expect(questions.map((q) => q.key), isNot(contains('hair_length')));
+
+      // Et une question partagée n'est posée qu'une fois.
+      final melange = await styleDna.questions(['haircut', 'brushing']);
+      final cles = melange.map((q) => q.key).toList();
+      expect(cles.length, cles.toSet().length);
+    });
+
+    test('un objectif inconnu est refusé plutôt qu’ignoré', () async {
+      await login(clientPhone);
+
+      await expectLater(
+        () => styleDna.questions(['tatouage']),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 422)),
+      );
+    });
+
     test('un selfie envoyé sans clé serveur échoue proprement', () async {
       await login(clientPhone);
+      await styleDna.setProfile(presentation: Presentation.masculine);
 
       final selfie = File('${Directory.systemTemp.path}/lamssa_probe.jpg')
         ..writeAsBytesSync(const [
@@ -568,6 +637,7 @@ void main() {
 
     test('un fichier non-image est refusé avant tout appel au modèle', () async {
       await login(clientPhone);
+      await styleDna.setProfile(presentation: Presentation.masculine);
 
       final pdf = File('${Directory.systemTemp.path}/lamssa_probe.pdf')
         ..writeAsStringSync('%PDF-1.4');

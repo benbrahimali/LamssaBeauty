@@ -11,7 +11,9 @@ import pytest
 from fastapi import HTTPException
 
 from app.core.config import settings
+from app.models.enums import PresentationStyle
 from app.services import image_gen_service as gen
+from app.services.beauty_service import presentation_subject
 
 #: Assez long pour passer le seuil qui distingue une image d'un identifiant.
 FAKE_IMAGE = b"\xff\xd8\xff\xe0" + b"lamssa" * 100
@@ -41,7 +43,7 @@ async def test_sans_cle_l_appel_echoue_en_503_et_pas_en_500():
     """L'app doit pouvoir distinguer « non configuré » d'une panne."""
     settings.GEMINI_API_KEY = ""
     with pytest.raises(HTTPException) as exc:
-        await gen.preview("Fade")
+        await gen.preview("Fade", presentation=HOMME)
     assert exc.value.status_code == 503
 
 
@@ -68,32 +70,50 @@ async def test_le_defaut_du_consentement_est_le_refus():
 
 
 # ── Cache ────────────────────────────────────────────────────────────────────
+HOMME = PresentationStyle.MASCULINE
+FEMME = PresentationStyle.FEMININE
+
+
 def test_la_meme_coupe_donne_la_meme_cle():
-    assert gen.cache_key("Fade", "male") == gen.cache_key("fade", "male")
-    assert gen.cache_key("Fade", "male") == gen.cache_key("  FADE  ", "male")
+    assert gen.cache_key("Fade", HOMME) == gen.cache_key("fade", HOMME)
+    assert gen.cache_key("Fade", HOMME) == gen.cache_key("  FADE  ", HOMME)
 
 
-def test_le_genre_change_l_illustration_donc_la_cle():
-    assert gen.cache_key("Fade", "male") != gen.cache_key("Fade", "female")
+def test_le_style_de_presentation_change_l_illustration_donc_la_cle():
+    assert gen.cache_key("Fade", HOMME) != gen.cache_key("Fade", FEMME)
+
+
+def test_chaque_style_de_presentation_a_sa_propre_cle():
+    """Quatre styles, quatre images : « mixte » ne doit pas tomber sur celle
+    d'un homme, qui était exactement l'ancien comportement."""
+    cles = {gen.cache_key("Fade", p) for p in PresentationStyle}
+    assert len(cles) == len(PresentationStyle)
+
+
+def test_deux_descriptions_personnelles_ne_partagent_pas_leur_cache():
+    perso = PresentationStyle.CUSTOM
+    assert gen.cache_key("Fade", perso, "أندروجين") != gen.cache_key(
+        "Fade", perso, "بوي"
+    )
 
 
 def test_deux_coupes_differentes_ne_partagent_pas_leur_cache():
-    assert gen.cache_key("Fade", "male") != gen.cache_key("Undercut", "male")
+    assert gen.cache_key("Fade", HOMME) != gen.cache_key("Undercut", HOMME)
 
 
 def test_changer_de_modele_invalide_le_cache():
     """Sinon une illustration d'un ancien modèle resterait servie indéfiniment."""
-    before = gen.cache_key("Fade", "male")
+    before = gen.cache_key("Fade", HOMME)
     original = settings.GEMINI_IMAGE_MODEL
     try:
         settings.GEMINI_IMAGE_MODEL = "autre-modele"
-        assert gen.cache_key("Fade", "male") != before
+        assert gen.cache_key("Fade", HOMME) != before
     finally:
         settings.GEMINI_IMAGE_MODEL = original
 
 
 def test_la_cle_est_utilisable_comme_nom_de_fichier():
-    key = gen.cache_key("Fade / dégradé « spécial »", "male")
+    key = gen.cache_key("Fade / dégradé « spécial »", HOMME)
     assert key.isalnum()
     assert gen.cached_path(key).endswith(f"{key}.jpg")
 
@@ -131,14 +151,15 @@ def test_une_donnee_base64_invalide_est_ignoree():
 
 
 # ── Invites ──────────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("gender", ["male", "female"])
-def test_le_sujet_de_l_illustration_suit_le_genre(gender):
-    assert gender in gen.GENDER_SUBJECT
+@pytest.mark.parametrize("presentation", list(PresentationStyle))
+def test_chaque_style_de_presentation_a_un_sujet(presentation):
+    """Aucun repli : il n'y a pas de style « par défaut » vers lequel retomber."""
+    assert presentation_subject(presentation)
 
 
-def test_un_genre_inconnu_ne_fait_pas_planter_l_invite():
-    subject = gen.GENDER_SUBJECT.get("autre", gen.GENDER_SUBJECT["male"])
-    assert subject
+def test_la_description_personnelle_entre_dans_le_sujet():
+    sujet = presentation_subject(PresentationStyle.CUSTOM, "ستيل أندروجين")
+    assert "ستيل أندروجين" in sujet
 
 
 def test_l_essayage_demande_de_preserver_le_visage():
@@ -181,7 +202,7 @@ async def test_l_erreur_rendue_correspond_a_ce_que_l_utilisateur_peut_faire(
     monkeypatch.setattr(gen.httpx, "AsyncClient", lambda *a, **k: FauxClient())
 
     with pytest.raises(HTTPException) as exc:
-        await gen.preview("Fade")
+        await gen.preview("Fade", presentation=HOMME)
     assert exc.value.status_code == statut_attendu
     assert extrait in exc.value.detail
 
@@ -228,5 +249,5 @@ async def test_un_modele_non_offert_est_annonce_comme_indisponible(monkeypatch):
     monkeypatch.setattr(gen.httpx, "AsyncClient", lambda *a, **k: FauxClient())
 
     with pytest.raises(HTTPException) as exc:
-        await gen.preview("Fade")
+        await gen.preview("Fade", presentation=HOMME)
     assert exc.value.status_code == 503

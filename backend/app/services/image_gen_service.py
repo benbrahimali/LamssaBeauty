@@ -3,7 +3,8 @@
 Deux usages, volontairement séparés parce qu'ils n'engagent pas la même chose :
 
 1. **Illustration de référence** — une coupe dessinée sur un visage générique,
-   selon le genre. Aucune donnée personnelle ne quitte le serveur, et le
+   selon le style de présentation que la personne a choisi — jamais déduit de
+   son visage. Aucune donnée personnelle ne quitte le serveur, et le
    résultat est mis en cache : la même coupe n'est facturée qu'une fois.
 
 2. **Essayage sur selfie** — le visage du client est envoyé au fournisseur.
@@ -23,6 +24,8 @@ import httpx
 from fastapi import HTTPException, status
 
 from app.core.config import settings
+from app.models.enums import PresentationStyle
+from app.services.beauty_service import presentation_subject
 
 log = logging.getLogger("lamssa.imagegen")
 
@@ -30,11 +33,6 @@ API_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 CACHE_DIR = "./media/style-preview"
 #: Une illustration de coupe met plus longtemps qu'un appel JSON classique.
 TIMEOUT_SEC = 90
-
-GENDER_SUBJECT = {
-    "male": "un homme tunisien",
-    "female": "une femme tunisienne",
-}
 
 #: Cadrage volontairement neutre : on illustre une coupe, pas une personne.
 PREVIEW_PROMPT = (
@@ -171,9 +169,16 @@ async def _call(parts: list[dict]) -> bytes:
     return image
 
 
-def cache_key(style: str, gender: str) -> str:
-    """Identifiant stable d'une illustration — même coupe, même fichier."""
-    raw = f"{style.strip().lower()}|{gender}|{settings.GEMINI_IMAGE_MODEL}"
+def cache_key(style: str, presentation: PresentationStyle, custom_label: str = "") -> str:
+    """Identifiant stable d'une illustration — même coupe, même fichier.
+
+    Le libellé personnalisé entre dans la clé : deux personnes en « شخصي » qui
+    se décrivent différemment ne doivent pas se partager une image.
+    """
+    raw = (
+        f"{style.strip().lower()}|{presentation.value}"
+        f"|{custom_label.strip().lower()}|{settings.GEMINI_IMAGE_MODEL}"
+    )
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
@@ -181,14 +186,25 @@ def cached_path(key: str) -> str:
     return os.path.join(CACHE_DIR, f"{key}.jpg")
 
 
-async def preview(style: str, *, gender: str = "male", details: str = "") -> str:
+async def preview(
+    style: str,
+    *,
+    presentation: PresentationStyle,
+    custom_label: str = "",
+    details: str = "",
+) -> str:
     """Illustration de référence d'une coupe. Renvoie une URL servie par l'API.
 
     Mise en cache sur disque : une coupe populaire n'est payée qu'une fois, quel
     que soit le nombre de clients à qui elle est conseillée.
+
+    `presentation` est obligatoire. L'ancienne signature prenait `gender="male"`
+    et retombait silencieusement sur « un homme tunisien » pour toute valeur
+    inconnue : une cliente recevait l'illustration d'un homme sans que personne
+    ne lui ait jamais posé la question.
     """
-    subject = GENDER_SUBJECT.get(gender, GENDER_SUBJECT["male"])
-    key = cache_key(style, gender)
+    subject = presentation_subject(presentation, custom_label)
+    key = cache_key(style, presentation, custom_label)
     path = cached_path(key)
     url = f"/media/style-preview/{key}.jpg"
 

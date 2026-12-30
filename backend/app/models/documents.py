@@ -17,6 +17,7 @@ from app.models.enums import (
     PaymentMethod,
     PaymentSource,
     PaymentStatus,
+    PresentationStyle,
     ReviewStatus,
     Role,
     SalonStatus,
@@ -450,6 +451,39 @@ class Promotion(Document):
             IndexModel([("salon_id", pymongo.ASCENDING), ("ends_at", pymongo.DESCENDING)]),
             IndexModel([("target_id", pymongo.ASCENDING), ("active", pymongo.ASCENDING)]),
         ]
+
+
+class BeautyProfile(Document):
+    """Comment la personne veut être représentée (§2.4).
+
+    Une collection à part, et pas un champ de `User` : c'est une préférence
+    d'essayage, pas une donnée d'identité. La distinction compte — `User` est lu
+    à chaque requête authentifiée, et personne n'a besoin de savoir comment un
+    client se présente pour encaisser son rendez-vous.
+
+    Le choix est volontaire, modifiable à tout moment, et jamais déduit d'une
+    photo. Avant cette collection, la génération d'images retombait sur
+    « homme » par défaut à trois endroits du code.
+    """
+    user_id: PydanticObjectId
+
+    presentation: PresentationStyle
+
+    #: Quand la personne choisit « شخصي » : ses propres mots, repris tels quels
+    #: dans la consigne d'illustration. Borné, parce qu'il part dans un prompt.
+    custom_label: str = ""
+
+    #: Consentement à l'essayage sur sa propre photo, horodaté. Le booléen de
+    #: la requête ne prouve rien une fois la requête finie : c'est ici qu'on
+    #: peut répondre « quand a-t-il accepté ? ».
+    tryon_consent_at: datetime | None = None
+
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+    class Settings:
+        name = "beauty_profiles"
+        indexes = [IndexModel([("user_id", pymongo.ASCENDING)], unique=True)]
 
 
 class StockWatch(Document):
@@ -944,4 +978,5 @@ ALL_DOCUMENTS = [
     ProductSale,
     Promotion,
     StockWatch,
+    BeautyProfile,
 ]

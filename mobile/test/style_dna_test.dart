@@ -77,6 +77,166 @@ void main() {
     });
   });
 
+  group('Observations visibles', () {
+    test('ce qui se voit est affichable, dans l\'ordre', () {
+      final result = StyleDnaResult.fromJson({
+        ..._payload,
+        'observation': const {
+          'hair_length': 'short',
+          'hair_texture': 'wavy',
+          'hair_color_ar': 'أسود',
+          'beard': 'stubble',
+        },
+      });
+
+      expect(result.observation.chipsAr,
+          ['قصير', 'مموّج', 'أسود', 'لحية خفيفة']);
+    });
+
+    test('ce que la photo ne montre pas est tu, pas affiché « inconnu »', () {
+      final result = StyleDnaResult.fromJson({
+        ..._payload,
+        'observation': const {
+          'hair_length': 'unknown',
+          'hair_texture': 'unknown',
+          'hair_color_ar': '',
+          'beard': 'not_visible',
+        },
+      });
+
+      expect(result.observation.chipsAr, isEmpty);
+    });
+
+    test('une analyse sans bloc d\'observation reste lisible', () {
+      final result = StyleDnaResult.fromJson(Map<String, dynamic>.from(_payload));
+      expect(result.observation.chipsAr, isEmpty);
+    });
+  });
+
+  group('Une réponse par objectif', () {
+    test('deux objectifs donnent deux sections distinctes', () {
+      final result = StyleDnaResult.fromJson({
+        ..._payload,
+        'recommendations': [
+          {
+            'goal': 'brushing',
+            'title_ar': 'بروشينڨ',
+            'advice_ar': 'نصيحة.',
+            'items': [
+              {'name': 'Brushing lisse', 'name_ar': 'أملس', 'match_score': 90},
+            ],
+            'avoid_ar': <String>[],
+            'bookable': true,
+          },
+          {
+            'goal': 'hair_color',
+            'title_ar': 'صباغة',
+            'advice_ar': 'نصيحة 2.',
+            'items': <Map<String, dynamic>>[],
+            'avoid_ar': ['أشقر فاتح برشا'],
+            'bookable': true,
+          },
+        ],
+      });
+
+      expect(result.recommendations.map((r) => r.goal), ['brushing', 'hair_color']);
+      expect(result.recommendations.first.items.single.nameAr, 'أملس');
+      expect(result.recommendations.last.avoidAr, ['أشقر فاتح برشا']);
+    });
+
+    test('une tenue est marquée non réservable', () {
+      final result = StyleDnaResult.fromJson({
+        ..._payload,
+        'recommendations': [
+          {
+            'goal': 'fashion',
+            'title_ar': 'لبسة',
+            'advice_ar': '',
+            'items': <Map<String, dynamic>>[],
+            'avoid_ar': <String>[],
+            'bookable': false,
+          },
+        ],
+      });
+
+      expect(result.recommendations.single.bookable, isFalse);
+    });
+
+    test('chaque objectif a son emoji, et un objectif inconnu reste affichable', () {
+      final connu = GoalRecommendation.fromJson(const {'goal': 'makeup'});
+      final inconnu = GoalRecommendation.fromJson(const {'goal': 'tatouage'});
+
+      expect(connu.emoji, '💄');
+      expect(inconnu.emoji, isNotEmpty);
+    });
+
+    test('une analyse libre n\'a pas de section', () {
+      final result = StyleDnaResult.fromJson(Map<String, dynamic>.from(_payload));
+      expect(result.recommendations, isEmpty);
+      expect(result.styles, isNotEmpty);
+    });
+  });
+
+  group('Le profil de présentation', () {
+    test('le libellé affiché suit le style choisi', () {
+      final profil = BeautyProfile.fromJson(const {'presentation': 'feminine'});
+      expect(profil.labelAr, 'نسائي');
+    });
+
+    test('« personnel » affiche les mots de la personne', () {
+      final profil = BeautyProfile.fromJson(const {
+        'presentation': 'custom',
+        'custom_label': 'ستيل أندروجين',
+      });
+      expect(profil.labelAr, 'ستيل أندروجين');
+    });
+
+    test('« personnel » sans mots retombe sur le libellé générique', () {
+      final profil = BeautyProfile.fromJson(const {'presentation': 'custom'});
+      expect(profil.labelAr, 'شخصي');
+    });
+
+    test('les quatre styles sont nommés — aucun n\'est un défaut', () {
+      for (final style in Presentation.all) {
+        expect(Presentation.labelsAr[style], isNotNull, reason: style);
+        expect(Presentation.emojis[style], isNotNull, reason: style);
+      }
+    });
+  });
+
+  group('Objectifs et questions', () {
+    test('un objectif non réservable est signalé comme tel', () {
+      final goal = BeautyGoal.fromJson(const {
+        'value': 'fashion',
+        'label_ar': 'إلهام لبسة',
+        'bookable': false,
+      });
+      expect(goal.bookable, isFalse);
+      expect(goal.emoji, '👗');
+    });
+
+    test('une question à choix multiple est reconnue', () {
+      final question = BeautyQuestion.fromJson(const {
+        'key': 'makeup_focus',
+        'label_ar': 'علاش نركّزو؟',
+        'multi': true,
+        'options': [
+          {'value': 'eyes', 'label_ar': 'العينين'},
+          {'value': 'lips', 'label_ar': 'الشفايف'},
+        ],
+      });
+
+      expect(question.multi, isTrue);
+      expect(question.options.map((o) => o.value), ['eyes', 'lips']);
+    });
+
+    test('une question sans choix ne fait pas planter le parsing', () {
+      final question = BeautyQuestion.fromJson(const {'key': 'x'});
+      expect(question.options, isEmpty);
+      expect(question.multi, isFalse);
+    });
+  });
+
   group('StyleSuggestion', () {
     test('les tags absents deviennent une liste vide', () {
       final style = StyleSuggestion.fromJson(const {'name': 'Fade'});
