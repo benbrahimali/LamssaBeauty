@@ -27,10 +27,7 @@ class StyleDnaRepository {
   Future<StyleDnaStatus> status() async {
     try {
       final data = await _api.get('/style-dna/status') as Map<String, dynamic>;
-      return StyleDnaStatus(
-        analysis: data['available'] == true,
-        images: data['images_available'] == true,
-      );
+      return StyleDnaStatus.fromJson(data);
     } catch (_) {
       return const StyleDnaStatus(analysis: false, images: false);
     }
@@ -579,11 +576,74 @@ class SavedLook {
       );
 }
 
+/// Une façon de montrer un look, telle que le serveur la déclare.
+///
+/// `dimension` est renvoyée par le serveur et pas déduite ici : c'est lui qui
+/// sait si un mode produit une image plate ou un volume, et l'app ne doit
+/// jamais présenter l'un pour l'autre.
+class RenderMode {
+  final String kind;
+  final bool available;
+  final String dimension;
+  final bool usesPersonalPhoto;
+  final String labelAr;
+
+  const RenderMode({
+    required this.kind,
+    this.available = false,
+    this.dimension = '2d',
+    this.usesPersonalPhoto = false,
+    this.labelAr = '',
+  });
+
+  bool get isThreeD => dimension == '3d';
+
+  factory RenderMode.fromJson(Map<String, dynamic> json) => RenderMode(
+        kind: json['kind']?.toString() ?? '',
+        available: json['available'] == true,
+        dimension: json['dimension']?.toString() ?? '2d',
+        usesPersonalPhoto: json['uses_personal_photo'] == true,
+        labelAr: json['label_ar']?.toString() ?? '',
+      );
+}
+
 /// Ce que le serveur sait faire — chaque fournisseur est optionnel.
 class StyleDnaStatus {
   final bool analysis;
   final bool images;
-  const StyleDnaStatus({required this.analysis, required this.images});
+
+  /// Les modes de rendu déclarés, disponibles ou non. Un mode indisponible est
+  /// renvoyé lui aussi : l'app peut alors expliquer ce qui manque au lieu de
+  /// laisser un trou que personne ne comprend.
+  final List<RenderMode> renders;
+
+  const StyleDnaStatus({
+    required this.analysis,
+    required this.images,
+    this.renders = const [],
+  });
+
+  RenderMode? modeOf(String kind) {
+    for (final mode in renders) {
+      if (mode.kind == kind) return mode;
+    }
+    return null;
+  }
+
+  bool can(String kind) => modeOf(kind)?.available == true;
+
+  /// Vrai le jour où un vrai volume existe côté serveur. Faux aujourd'hui, et
+  /// rien dans l'app ne doit simuler une rotation en attendant : un selfie de
+  /// face ne contient aucune information sur l'arrière du crâne.
+  bool get avatar3dReady => can('avatar_3d');
+
+  factory StyleDnaStatus.fromJson(Map<String, dynamic> json) => StyleDnaStatus(
+        analysis: json['available'] == true,
+        images: json['images_available'] == true,
+        renders: ((json['renders'] as List?) ?? const [])
+            .map((e) => RenderMode.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+      );
 }
 
 class StyleSuggestion {

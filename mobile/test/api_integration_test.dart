@@ -260,6 +260,29 @@ void main() {
       expect(status.images, isA<bool>());
     });
 
+    test('le serveur énumère ses modes de rendu, 3D comprise', () async {
+      final status = await styleDna.status();
+
+      expect(status.renders, isNotEmpty);
+      expect(status.modeOf('illustration'), isNotNull);
+      expect(status.modeOf('photo_2d'), isNotNull);
+
+      // Déclaré, et déclaré indisponible : un selfie de face ne contient
+      // aucune information sur l'arrière du crâne, et rien dans l'app ne doit
+      // simuler une rotation en attendant un vrai volume.
+      final avatar = status.modeOf('avatar_3d');
+      expect(avatar, isNotNull);
+      expect(avatar!.available, isFalse);
+      expect(status.avatar3dReady, isFalse);
+    });
+
+    test('aucun mode disponible ne se déclare en trois dimensions', () async {
+      final status = await styleDna.status();
+      for (final mode in status.renders.where((m) => m.isThreeD)) {
+        expect(mode.available, isFalse, reason: mode.kind);
+      }
+    });
+
     test('sans style de présentation choisi, l’aperçu est refusé en 400',
         () async {
       await login(clientPhone);

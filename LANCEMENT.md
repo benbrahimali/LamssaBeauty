@@ -167,6 +167,15 @@ clients — ni recherche, ni carte, ni réservation — jusqu'à sa validation.
 
 - [ ] **Style DNA** : clés Anthropic et Gemini vides, la fonctionnalité est masquée.
       Lancer sans, ou ajouter du crédit.
+- [ ] **Avatar 3D** : reporté, et annoncé indisponible par `GET /style-dna/status`.
+      Décision du 31 décembre 2026, sur des faits vérifiés : Ready Player Me a fermé
+      ses services publics le 31 janvier 2026, Avaturn est à ~800 $/mois, Banuba et
+      Perfect Corp sont sur devis. Et un selfie de face ne contient aucune
+      information sur l'arrière du crâne — aucun fournisseur ne change ça.
+      Rien ne simule une rotation en attendant. Le point de branchement est
+      `backend/app/services/render_service.py`, dont l'en-tête liste les quatre
+      conditions à remplir avant d'y revenir (fournisseur payable, visualiseur
+      Flutter, suppression des maillages Cloudinary, consentement dédié).
 - [ ] **Notifications push** : tester de bout en bout sur un vrai téléphone, contre Render
 - [ ] **Arabe (RTL)** : relecture visuelle écran par écran
 - [ ] **iOS** : non configuré — le lancement sera Android uniquement

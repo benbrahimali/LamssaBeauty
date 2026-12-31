@@ -34,17 +34,13 @@ from app.schemas.beauty import (
     SavedLookIn,
     SavedLookOut,
 )
-from app.services import beauty_service, image_gen_service
+from app.services import beauty_service, image_gen_service, render_service
 from app.services.style_match import (
     find_goal_matches,
     find_item_matches,
     find_matches,
 )
-from app.services.style_dna_service import (
-    StyleDnaResult,
-    analyze_selfie,
-    is_configured,
-)
+from app.services.style_dna_service import StyleDnaResult, analyze_selfie
 
 router = APIRouter()
 
@@ -181,13 +177,14 @@ def _parse_answers(brut: str) -> dict:
 async def style_dna_status():
     """Permet à l'app de masquer ce que le serveur ne peut pas rendre.
 
-    Les deux fournisseurs sont indépendants : l'analyse peut marcher sans la
+    Les fournisseurs sont indépendants : l'analyse peut marcher sans la
     génération d'images, et l'app doit pouvoir n'afficher que ce qui existe.
+
+    `renders` énumère les modes de rendu avec leur disponibilité — y compris
+    l'avatar 3D, annoncé indisponible plutôt que passé sous silence. C'est là
+    qu'un fournisseur de volume se brancherait, sans rien changer d'autre.
     """
-    return {
-        "available": is_configured(),
-        "images_available": image_gen_service.is_configured(),
-    }
+    return render_service.status()
 
 
 # ─────────────────────────────────────────────────────────────────────────────

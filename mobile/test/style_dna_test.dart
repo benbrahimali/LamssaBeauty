@@ -332,6 +332,77 @@ void main() {
     });
   });
 
+  group('Ce que le serveur sait rendre', () {
+    const statut0 = {
+      'available': true,
+      'images_available': true,
+      'renders': [
+        {
+          'kind': 'illustration',
+          'available': true,
+          'dimension': '2d',
+          'uses_personal_photo': false,
+          'label_ar': 'تصويرة توضيحية',
+        },
+        {
+          'kind': 'photo_2d',
+          'available': true,
+          'dimension': '2d',
+          'uses_personal_photo': true,
+          'label_ar': 'على وجهك',
+        },
+        {
+          'kind': 'avatar_3d',
+          'available': false,
+          'dimension': '3d',
+          'uses_personal_photo': true,
+          'label_ar': 'أفاتار ثلاثي الأبعاد',
+        },
+      ],
+    };
+
+    test('chaque mode se lit avec sa dimension', () {
+      final statut = StyleDnaStatus.fromJson(Map<String, dynamic>.from(statut0));
+
+      expect(statut.renders.length, 3);
+      expect(statut.modeOf('photo_2d')?.isThreeD, isFalse);
+      expect(statut.modeOf('avatar_3d')?.isThreeD, isTrue);
+    });
+
+    test('l\'app sait lequel consomme une photo personnelle', () {
+      final statut = StyleDnaStatus.fromJson(Map<String, dynamic>.from(statut0));
+
+      // Elle doit le savoir avant d'afficher le bouton, pour demander l'accord.
+      expect(statut.modeOf('illustration')?.usesPersonalPhoto, isFalse);
+      expect(statut.modeOf('photo_2d')?.usesPersonalPhoto, isTrue);
+    });
+
+    test('l\'avatar 3D n\'est pas prêt, et l\'app ne doit pas le promettre', () {
+      final statut = StyleDnaStatus.fromJson(Map<String, dynamic>.from(statut0));
+      expect(statut.avatar3dReady, isFalse);
+    });
+
+    test('un mode inconnu du serveur n\'est pas inventé par l\'app', () {
+      final statut = StyleDnaStatus.fromJson(Map<String, dynamic>.from(statut0));
+      expect(statut.modeOf('hologramme'), isNull);
+      expect(statut.can('hologramme'), isFalse);
+    });
+
+    test('un serveur plus ancien, sans « renders », reste exploitable', () {
+      // L'app doit tourner contre un backend pas encore déployé : les deux
+      // anciens booléens suffisent à ne rien casser.
+      final statut = StyleDnaStatus.fromJson(const {
+        'available': true,
+        'images_available': false,
+      });
+
+      expect(statut.analysis, isTrue);
+      expect(statut.images, isFalse);
+      expect(statut.renders, isEmpty);
+      expect(statut.avatar3dReady, isFalse);
+    });
+  });
+
   group('StyleSuggestion', () {
     test('les tags absents deviennent une liste vide', () {
       final style = StyleSuggestion.fromJson(const {'name': 'Fade'});
