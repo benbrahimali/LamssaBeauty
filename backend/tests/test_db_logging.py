@@ -3,34 +3,38 @@
 Le log de démarrage publiait l'URI MongoDB complète, mot de passe compris, dans
 les logs de l'hébergeur — conservés et lisibles depuis le tableau de bord. Sur
 ce cluster, le même mot de passe protège une autre application en production.
+
+L'URI ci-dessous est **fictive**, et doit le rester : ce fichier est suivi par
+Git. Un test qui a besoin d'un identifiant réel pour prouver quelque chose ne
+prouve rien d'autre que la fuite de cet identifiant.
 """
 from app.core.db import uri_sans_identifiants
 
 ATLAS = (
-    "mongodb+srv://benbrahimali_db_user:Motdepasse%407@cluster0.tdvydhm.mongodb.net"
+    "mongodb+srv://utilisateur_demo:MotDeP%40sse@cluster0.exemple.mongodb.net"
     "/lamssa?retryWrites=true&w=majority&appName=Cluster0"
 )
 
 
 def test_le_mot_de_passe_disparait():
-    assert "Motdepasse" not in uri_sans_identifiants(ATLAS)
+    assert "MotDeP" not in uri_sans_identifiants(ATLAS)
 
 
 def test_l_utilisateur_disparait_aussi():
     """Un nom d'utilisateur réel est la moitié d'un identifiant."""
-    assert "benbrahimali_db_user" not in uri_sans_identifiants(ATLAS)
+    assert "utilisateur_demo" not in uri_sans_identifiants(ATLAS)
 
 
 def test_l_hote_et_la_base_restent_lisibles():
     """Le log doit toujours dire à quoi on s'est connecté, sinon il ne sert à rien."""
     resultat = uri_sans_identifiants(ATLAS)
-    assert "cluster0.tdvydhm.mongodb.net" in resultat
+    assert "cluster0.exemple.mongodb.net" in resultat
     assert "/lamssa" in resultat
 
 
 def test_le_resultat_exact():
     assert uri_sans_identifiants(ATLAS) == (
-        "mongodb+srv://cluster0.tdvydhm.mongodb.net"
+        "mongodb+srv://cluster0.exemple.mongodb.net"
         "/lamssa?retryWrites=true&w=majority&appName=Cluster0"
     )
 

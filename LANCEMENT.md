@@ -70,6 +70,24 @@ pourraient y réserver.
 conversation. Un utilisateur dédié cloisonne les deux applications : une fuite
 chez l'une n'expose plus l'autre.
 
+- [x] Retirer l'URI Atlas complète de `backend/tests/test_db_logging.py`, où elle
+      était en clair dans un fichier suivi par Git *(fait le 31/12)*
+
+**L'urgence reste entière :** le mot de passe est resté dans l'historique Git
+jusqu'au 31/12. Le retirer du fichier ne le retire pas des commits passés — seule
+la rotation ci-dessus le rend inoffensif.
+
+### 5 bis. Garde-fou du script de semis *(fait le 31/12)*
+
+- [x] `python -m app.seed` refuse `ENV=prod`, sans option pour lever le refus
+- [x] Il refuse aussi toute `MONGO_URI` non locale, sauf `--force` explicite
+- [x] Le message de refus ne recrache pas le mot de passe de l'URI
+- [x] `wipe()` revérifie, pour qu'un appel direct depuis un shell ne passe pas
+
+**Pourquoi :** semer commence par `drop()` sur chaque collection. Un `MONGO_URI`
+resté pointé sur Atlas dans le shell suffisait à détruire la production, sans
+une seule question posée.
+
 ### 6. Régénérer le secret Cloudinary
 
 - [ ] Console Cloudinary → Settings → Security → Regenerate API secret

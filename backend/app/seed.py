@@ -2,6 +2,9 @@
 
 Crée 3 salons tunisiens, leur équipe, leur catalogue, des RDV et une journée de
 caisse déjà encaissée, afin de tester l'app pro sans saisie manuelle.
+
+Semer **commence par vider toutes les collections**. Ce module refuse donc de
+s'exécuter ailleurs que sur une base locale : voir `refus_de_semer`.
 """
 import asyncio
 import random
@@ -10,7 +13,8 @@ from datetime import timedelta
 
 from beanie import PydanticObjectId
 
-from app.core.db import init_db
+from app.core.config import settings
+from app.core.db import init_db, uri_sans_identifiants
 from app.core.timeutils import combine_local, to_local, utcnow
 from app.services import public_code
 from app.models.documents import (
@@ -86,7 +90,70 @@ SALONS = [
 TAGS = ["fade", "degrade", "barbe", "balayage", "chignon", "mariee", "coloration"]
 
 
+#: Hôtes qui désignent la machine courante.
+HOTES_LOCAUX = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
+
+
+def _hote(entree: str) -> str:
+    """Le nom d'hôte seul, port et crochets IPv6 retirés."""
+    e = entree.strip()
+    if e.startswith("["):  # IPv6 littéral : [::1]:27017
+        return e[1 : e.index("]")] if "]" in e else e[1:]
+    return e.rsplit(":", 1)[0] if ":" in e else e
+
+
+def cible_locale(uri: str) -> bool:
+    """Vrai si l'URI désigne une base MongoDB sur cette machine.
+
+    `mongodb+srv://` est toujours distant : ce schéma n'existe que pour résoudre
+    un enregistrement DNS SRV, ce qu'une base locale n'a pas. Des identifiants
+    dans l'URI font aussi échouer le test — une base de développement n'en
+    demande pas, et une URI qui en porte vient presque toujours d'un copier
+    coller depuis la console de l'hébergeur.
+    """
+    prefixe = "mongodb://"
+    if not uri.startswith(prefixe):
+        return False
+    autorite = uri[len(prefixe) :].split("/", 1)[0].split("?", 1)[0]
+    if "@" in autorite:
+        return False
+    entrees = [e for e in autorite.split(",") if e.strip()]  # jeu de réplicas
+    if not entrees:
+        return False
+    return all(_hote(e) in HOTES_LOCAUX for e in entrees)
+
+
+def refus_de_semer(*, env: str, uri: str, force: bool) -> str | None:
+    """La raison de refuser le semis, ou `None` si l'on peut y aller.
+
+    Deux gardes, et une seule se lève. `--force` existe pour semer une base de
+    recette distante ; rien ne sème la production, parce qu'aucune raison
+    légitime ne demande d'en effacer le contenu.
+    """
+    if env == "prod":
+        return (
+            "ENV=prod — semer viderait la base de production. "
+            "Aucune option ne lève ce refus."
+        )
+    if not cible_locale(uri) and not force:
+        return (
+            f"MONGO_URI ne désigne pas une base locale ({uri_sans_identifiants(uri)}). "
+            "Si c'est bien cette base-là qu'il faut vider, relancer avec --force."
+        )
+    return None
+
+
 async def wipe() -> None:
+    """Vide toutes les collections. Dernière barrière avant le `drop()`.
+
+    `seed()` a déjà refusé une cible distante ; ici on ne revérifie que ce
+    qu'aucune option ne peut lever, pour qu'un appel direct à `wipe()` depuis un
+    shell ne contourne pas la garde. D'où `force=True` : l'URI distante reste
+    permise, c'est le choix que `--force` a déjà tranché en amont.
+    """
+    raison = refus_de_semer(env=settings.ENV, uri=settings.MONGO_URI, force=True)
+    if raison:
+        raise SystemExit(f"\u2716 Vidage refusé — {raison}")
     for model in ALL_DOCUMENTS:
         collection = (
             model.get_pymongo_collection()
@@ -96,11 +163,19 @@ async def wipe() -> None:
         await collection.drop()
 
 
-async def seed() -> None:
+async def seed(*, force: bool = False) -> None:
     # Sous Git Bash / cmd.exe la sortie est en cp1252 : les coches du récapitulatif
     # feraient planter le script une fois les données déjà écrites.
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    raison = refus_de_semer(env=settings.ENV, uri=settings.MONGO_URI, force=force)
+    if raison:
+        raise SystemExit(f"\u2716 Seed refusé — {raison}")
+
+    cible = uri_sans_identifiants(settings.MONGO_URI)
+    print(f"Semis sur {cible} — base « {settings.MONGO_DB} »")
+    print("Toutes les collections de cette base vont être vidées.\n")
 
     await init_db()
     await wipe()
@@ -337,4 +412,4 @@ async def seed() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(seed())
+    asyncio.run(seed(force="--force" in sys.argv[1:]))
