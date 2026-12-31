@@ -141,3 +141,78 @@ async def test_le_delai_entre_deux_envois_est_respecte(faux_redis, sms_ok):
         await auth.request_otp(OTPRequest(phone=TELEPHONE))
 
     assert exc.value.status_code == 429
+
+
+# ── /auth/otp/verify : le code fixe face à une base distante ─────────────────
+#
+# Un mauvais code est refusé avant tout accès à MongoDB : ces tests couvrent donc
+# le chemin de sécurité complet sans base.
+
+
+def base_distante(monkeypatch):
+    """Place la configuration dans l'état d'une instance déployée."""
+    monkeypatch.setattr(
+        auth.settings, "MONGO_URI", "mongodb+srv://u:p@cluster0.exemple.mongodb.net/x"
+    )
+    monkeypatch.setattr(auth.settings, "ENV", "dev")
+
+
+@pytest.mark.asyncio
+async def test_000000_est_refuse_quand_la_base_est_distante(faux_redis, monkeypatch):
+    """Le cas exact de l'instance Render : ENV=dev, mais base sur Atlas."""
+    base_distante(monkeypatch)
+    assert auth.settings.otp_de_test_autorise is False
+
+    from app.schemas.auth import OTPVerify
+
+    with pytest.raises(HTTPException) as exc:
+        await auth.verify_otp(OTPVerify(phone=TELEPHONE, code="000000"))
+
+    assert exc.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_un_refus_compte_dans_les_tentatives(faux_redis, monkeypatch):
+    """Sans cela, le code fixe serait testable à l'infini sur l'instance déployée."""
+    base_distante(monkeypatch)
+
+    from app.schemas.auth import OTPVerify
+
+    for _ in range(3):
+        with pytest.raises(HTTPException):
+            await auth.verify_otp(OTPVerify(phone=TELEPHONE, code="000000"))
+
+    assert faux_redis.valeurs[auth.ATTEMPTS_KEY.format(phone=TELEPHONE)] == "3"
+
+
+@pytest.mark.asyncio
+async def test_trop_de_tentatives_bloque_le_numero(faux_redis, monkeypatch):
+    base_distante(monkeypatch)
+    faux_redis.valeurs[auth.ATTEMPTS_KEY.format(phone=TELEPHONE)] = str(
+        auth.settings.OTP_MAX_ATTEMPTS
+    )
+
+    from app.schemas.auth import OTPVerify
+
+    with pytest.raises(HTTPException) as exc:
+        await auth.verify_otp(OTPVerify(phone=TELEPHONE, code="000000"))
+
+    assert exc.value.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_un_code_non_ascii_est_refuse_sans_planter(faux_redis, monkeypatch):
+    """`compare_digest` sur des chaînes non-ASCII lève une TypeError.
+
+    Des chiffres arabes dans le champ code auraient rendu un 500 au lieu d'un
+    refus — et un 500 sur une route d'authentification est un signal exploitable.
+    """
+    base_distante(monkeypatch)
+    faux_redis.valeurs[auth.OTP_KEY.format(phone=TELEPHONE)] = "123456"
+
+    from app.schemas.auth import OTPVerify
+
+    with pytest.raises(HTTPException) as exc:
+        await auth.verify_otp(OTPVerify(phone=TELEPHONE, code="١٢٣٤٥٦"))
+
+    assert exc.value.status_code == 401
