@@ -32,6 +32,17 @@ suivre le lancement.
       seul le littéral `prod` armait les protections
 - [x] Brancher un fournisseur tunisien = une classe dans `app/services/sms.py`
       plus une ligne dans `SMS_PROVIDERS`, sans toucher à l'OTP
+- [x] Un SMS manquant ne coupe plus l'API : il dégrade la connexion et le hurle
+      au démarrage. Aucune valeur d'`ENV` ne peut provoquer de panne.
+
+**Pendant la phase de test, sur Render :**
+
+- [ ] `ENV` doit valoir `dev`, `test` ou `local` — sinon plus aucune connexion
+      n'est possible, `/auth/otp/request` répondant 503
+- [ ] Le code OTP se lit dans Render → Logs :
+      `[DEV SMS] +216... -> LAMSSA : votre code de connexion est 418203`
+- [ ] Aucun contournement OTP n'existe sur l'URL publique : le code fixe
+      `000000` exige une base locale, et celle de Render est distante
 
 **Pourquoi :** avec `SMS_PROVIDER=console`, le code OTP s'écrit dans les logs et
 n'arrive jamais sur le téléphone. Un vrai client ne peut pas se connecter.
