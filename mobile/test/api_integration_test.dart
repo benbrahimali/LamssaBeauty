@@ -16,6 +16,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lamssa/core/api_client.dart';
 import 'package:lamssa/core/api_exception.dart';
+import 'package:lamssa/core/env.dart';
 import 'package:lamssa/core/token_store.dart';
 import 'package:lamssa/data/models.dart';
 import 'package:lamssa/data/repositories/auth_repository.dart';
@@ -64,7 +65,7 @@ void main() {
   const ownerPhone = '+21699000000';
   const staffPhone = '+21697000000';
   const clientPhone = '+21698000000';
-  const devCode = '000000';
+  const devCode = Env.devOtpCode;
 
   /// Connexion directe via le code de dev. On évite `requestOtp` : le backend
   /// impose un délai de 60 s entre deux envois, ce qui ferait échouer la suite.

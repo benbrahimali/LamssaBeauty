@@ -71,6 +71,12 @@ class Env {
   /// connexion et non sur ce délai.
   static const Duration requestTimeout = Duration(seconds: 60);
 
-  /// En dev le backend accepte ce code pour tout numéro (`OTP_DEV_CODE`).
+  /// En développement le backend accepte ce code pour tout numéro, à condition
+  /// de tourner en local (`Settings.otp_de_test_autorise`). Il est écrit ici et
+  /// non reçu du serveur : l'API ne renvoie jamais de code OTP.
+  static const String devOtpCode = '000000';
+
+  /// Jamais dans une version publiable : `kReleaseMode` le garantit à la
+  /// compilation, l'indice n'existe même pas dans le binaire de release.
   static const bool showDevOtpHint = !kReleaseMode;
 }

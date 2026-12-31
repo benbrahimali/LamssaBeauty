@@ -21,6 +21,18 @@ suivre le lancement.
 - [ ] Renseigner sur Render `SMS_PROVIDER`, `TWILIO_SID`, `TWILIO_TOKEN`, `TWILIO_FROM`
 - [ ] Tester la réception d'un code sur un vrai numéro
 
+**Déjà fait le 31/12 — la phase de test ne coûte rien et ne fuit plus :**
+
+- [x] L'API ne renvoie plus jamais le code OTP dans sa réponse, quel que soit `ENV`
+- [x] Le code fixe `000000` exige un `ENV` de travail **et** une base locale :
+      sur une instance déployée il n'ouvre aucun compte
+- [x] Sans fournisseur SMS capable d'envoyer, `/auth/otp/request` répond 503 et
+      n'écrit aucun code — au lieu de répondre « sent: true » dans le vide
+- [x] Un `ENV` inattendu (`production`, `staging`, vide) vaut production : avant,
+      seul le littéral `prod` armait les protections
+- [x] Brancher un fournisseur tunisien = une classe dans `app/services/sms.py`
+      plus une ligne dans `SMS_PROVIDERS`, sans toucher à l'OTP
+
 **Pourquoi :** avec `SMS_PROVIDER=console`, le code OTP s'écrit dans les logs et
 n'arrive jamais sur le téléphone. Un vrai client ne peut pas se connecter.
 

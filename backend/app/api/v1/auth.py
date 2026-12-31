@@ -1,4 +1,5 @@
 """Authentification par OTP SMS (§3.1) + gestion du compte courant."""
+import hmac
 import logging
 import random
 
@@ -14,6 +15,7 @@ from app.models.documents import (
     may_self_activate_pro,
 )
 from app.services import cloudinary_service
+from app.services.sms import send_sms, sms_indisponible
 from app.services.storage_service import save_image
 from app.schemas.auth import (
     AuthOut,
@@ -48,6 +50,25 @@ def _user_out(user: User) -> UserOut:
 
 @router.post("/otp/request", summary="Envoyer un code OTP par SMS")
 async def request_otp(body: OTPRequest):
+    """Tire un code, le confie au fournisseur SMS, et ne le dit à personne d'autre.
+
+    La réponse ne contient jamais le code, quel que soit l'environnement. Elle
+    le contenait en développement, par confort ; mais c'est `ENV` qui décidait,
+    et `ENV` peut être faux sur un serveur. Une réponse HTTP est publique par
+    nature : le code n'y a pas sa place, et le confort se récupère autrement
+    (log du serveur, ou code fixe de test — voir `OTP_DEV_CODE`).
+    """
+    # Échec fermé, et d'abord : un code qu'on ne sait pas livrer ne doit pas
+    # exister. Le vérifier avant toute écriture évite d'ouvrir un compte dont
+    # le propriétaire légitime ne recevra jamais le code.
+    raison = sms_indisponible()
+    if raison:
+        log.error("OTP refusé pour %s — %s", body.phone, raison)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Connexion par SMS indisponible pour le moment",
+        )
+
     cooldown = COOLDOWN_KEY.format(phone=body.phone)
     if await redis.get(cooldown):
         ttl = await redis.ttl(cooldown)
@@ -61,16 +82,16 @@ async def request_otp(body: OTPRequest):
     await redis.delete(ATTEMPTS_KEY.format(phone=body.phone))
     await redis.set(cooldown, "1", ex=settings.OTP_RESEND_COOLDOWN_SEC)
 
-    from app.services.notification_service import send_sms
+    if not await send_sms(body.phone, f"LAMSSA : votre code de connexion est {code}"):
+        # L'envoi a échoué : on retire le code et le délai d'attente, pour que
+        # l'utilisateur puisse réessayer tout de suite. Et on le dit — l'API
+        # répondait « sent: true » sans jamais regarder si le SMS était parti.
+        await redis.delete(OTP_KEY.format(phone=body.phone), cooldown)
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, "Envoi du code impossible, réessayez"
+        )
 
-    await send_sms(body.phone, f"LAMSSA : votre code de connexion est {code}")
-    if not settings.is_prod:
-        log.info("[DEV OTP] %s -> %s", body.phone, code)
-
-    payload = {"sent": True, "expires_in": settings.OTP_TTL_SEC}
-    if not settings.is_prod:
-        payload["dev_code"] = code   # confort de dev, jamais exposé en prod
-    return payload
+    return {"sent": True, "expires_in": settings.OTP_TTL_SEC}
 
 
 @router.post("/otp/verify", response_model=AuthOut, summary="Vérifier l'OTP et obtenir un JWT")
@@ -83,12 +104,25 @@ async def verify_otp(body: OTPVerify):
         )
 
     stored = await redis.get(OTP_KEY.format(phone=body.phone))
-    dev_bypass = (
-        not settings.is_prod
-        and settings.OTP_DEV_CODE
-        and body.code == settings.OTP_DEV_CODE
-    )
-    if not dev_bypass and (not stored or stored != body.code):
+    propose = body.code.encode("utf-8")
+
+    def correspond(attendu: str | None) -> bool:
+        """Comparaison en temps constant : une comparaison ordinaire laisse
+        deviner le code chiffre par chiffre en mesurant la durée des refus.
+
+        Sur des octets et non des chaînes : `compare_digest` refuse les chaînes
+        non-ASCII par une `TypeError`, et un code saisi en chiffres arabes
+        rendrait alors un 500 au lieu d'un refus.
+        """
+        return bool(attendu) and hmac.compare_digest(attendu.encode("utf-8"), propose)
+
+    accepte = correspond(stored)
+    if not accepte and settings.otp_de_test_autorise:
+        # Code fixe de développement. `otp_de_test_autorise` exige à la fois un
+        # environnement de travail déclaré et une base locale : sur une instance
+        # déployée il est faux, même si `ENV` y est resté à « dev ».
+        accepte = correspond(settings.OTP_DEV_CODE)
+    if not accepte:
         await redis.incr(attempts_key)
         await redis.expire(attempts_key, settings.OTP_TTL_SEC)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Code OTP invalide ou expiré")

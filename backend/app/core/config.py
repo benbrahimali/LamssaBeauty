@@ -1,12 +1,16 @@
 """Configuration centralisée — surchargeable par variables d'env ou fichier .env."""
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.environnement import est_environnement_de_travail, uri_mongo_locale
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     # ── Infra ────────────────────────────────────────────────────────────
-    ENV: str = "dev"                       # dev | staging | prod
+    #: dev | test | local → mode de travail gratuit.
+    #: Tout autre valeur, y compris une faute de frappe, vaut production.
+    ENV: str = "dev"
     MONGO_URI: str = "mongodb://localhost:27017"
     MONGO_DB: str = "lamssa"
     REDIS_URI: str = "redis://localhost:6379/0"
@@ -22,7 +26,10 @@ class Settings(BaseSettings):
     OTP_TTL_SEC: int = 300
     OTP_MAX_ATTEMPTS: int = 5
     OTP_RESEND_COOLDOWN_SEC: int = 60
-    OTP_DEV_CODE: str | None = "000000"    # dev/CI uniquement ; None en prod
+    #: Code fixe accepté pour n'importe quel numéro, en développement et dans
+    #: les tests automatisés. Il n'est jamais renvoyé par l'API : on le tape.
+    #: Voir `otp_de_test_autorise` pour les deux conditions qui l'activent.
+    OTP_DEV_CODE: str | None = "000000"
 
     # Téléphones administrateurs, séparés par des virgules.
     #
@@ -127,7 +134,37 @@ class Settings(BaseSettings):
 
     @property
     def is_prod(self) -> bool:
-        return self.ENV == "prod"
+        """Vrai partout sauf sur un environnement de travail explicitement nommé.
+
+        Le sens est inversé à dessein. Auparavant seul `ENV == "prod"` armait
+        les protections : une variable absente, un « production » au lieu de
+        « prod », et tout s'ouvrait en silence — c'est exactement ce qui est
+        arrivé. Désormais c'est l'ouverture qui exige un mot exact.
+        """
+        return not est_environnement_de_travail(self.ENV)
+
+    @property
+    def is_test(self) -> bool:
+        """Suite de tests automatisés (`ENV=test`)."""
+        from app.core.environnement import normalise_env
+
+        return normalise_env(self.ENV) == "test"
+
+    @property
+    def otp_de_test_autorise(self) -> bool:
+        """Le code OTP fixe vaut-il ici ?
+
+        Deux conditions indépendantes, parce qu'une seule a déjà manqué :
+        l'environnement déclaré doit être un environnement de travail **et** la
+        base doit être locale. Une instance déployée tape sur une base distante,
+        donc même avec `ENV` resté à « dev » par mégarde sur le serveur, le code
+        de test n'y ouvre aucun compte.
+        """
+        return (
+            not self.is_prod
+            and bool(self.OTP_DEV_CODE)
+            and uri_mongo_locale(self.MONGO_URI)
+        )
 
     @property
     def admin_phones(self) -> set[str]:
@@ -166,11 +203,11 @@ class Settings(BaseSettings):
             )
         if self.PSP_WEBHOOK_SECRET == "change-me":
             problems.append("PSP_WEBHOOK_SECRET est resté à sa valeur par défaut")
-        if self.SMS_PROVIDER == "console":
-            problems.append(
-                "SMS_PROVIDER=console : aucun OTP ne partirait, personne ne "
-                "pourrait se connecter"
-            )
+        from app.services.sms import sms_indisponible
+
+        raison_sms = sms_indisponible(self)
+        if raison_sms:
+            problems.append(f"SMS : {raison_sms} — personne ne pourrait se connecter")
         if problems:
             raise RuntimeError(
                 "Configuration de production incomplète :\n  - "

@@ -124,6 +124,11 @@ def test_en_prod_sans_fournisseur_sms_le_demarrage_est_refuse():
 
 
 def test_en_prod_une_configuration_complete_demarre():
+    """« Complète » veut dire capable d'envoyer, pas seulement d'être nommée.
+
+    Ce test passait avec `SMS_PROVIDER=twilio` et aucun identifiant : la
+    configuration était déclarée bonne alors qu'aucun SMS n'aurait pu partir.
+    """
     from app.core.config import Settings
 
     Settings(
@@ -131,7 +136,23 @@ def test_en_prod_une_configuration_complete_demarre():
         JWT_SECRET="x" * 40,
         PSP_WEBHOOK_SECRET="vrai-secret",
         SMS_PROVIDER="twilio",
+        TWILIO_SID="AC000",
+        TWILIO_TOKEN="jeton",
+        TWILIO_FROM="+15550000000",
     ).assert_production_ready()
+
+
+def test_en_prod_un_fournisseur_nomme_mais_sans_identifiants_est_refuse():
+    """Le cas que le test ci-dessus laissait passer."""
+    from app.core.config import Settings
+
+    with pytest.raises(RuntimeError, match="non configuré"):
+        Settings(
+            ENV="prod",
+            JWT_SECRET="x" * 40,
+            PSP_WEBHOOK_SECRET="vrai-secret",
+            SMS_PROVIDER="twilio",
+        ).assert_production_ready()
 
 
 def test_tous_les_problemes_sont_signales_d_un_coup():

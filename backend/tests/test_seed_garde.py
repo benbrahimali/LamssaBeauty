@@ -53,7 +53,18 @@ def test_le_developpement_local_passe():
 def test_la_production_est_refusee():
     raison = refus_de_semer(env="prod", uri="mongodb://localhost:27017", force=False)
     assert raison is not None
-    assert "ENV=prod" in raison
+    assert "environnement de travail" in raison
+
+
+@pytest.mark.parametrize("env", ["production", "staging", "preprod", "", "Prod"])
+def test_un_env_mal_orthographie_est_refuse_aussi(env):
+    """Fermé par défaut : un nom inattendu protège au lieu d'ouvrir."""
+    assert refus_de_semer(env=env, uri="mongodb://localhost:27017", force=False) is not None
+
+
+@pytest.mark.parametrize("env", ["dev", "test", "local"])
+def test_les_environnements_de_travail_passent(env):
+    assert refus_de_semer(env=env, uri="mongodb://localhost:27017", force=False) is None
 
 
 def test_aucune_option_ne_leve_le_refus_de_la_production():
@@ -76,4 +87,5 @@ def test_le_refus_ne_recrache_pas_le_mot_de_passe():
 
 
 def test_force_autorise_une_recette_distante():
-    assert refus_de_semer(env="staging", uri=ATLAS, force=True) is None
+    """`--force` lève la garde de l'URI, jamais celle de l'environnement."""
+    assert refus_de_semer(env="dev", uri=ATLAS, force=True) is None

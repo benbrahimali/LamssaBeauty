@@ -77,9 +77,11 @@ class _AuthScreenState extends State<AuthScreen> {
     }
     setState(() => _step = _Step.code);
     _startCooldown();
-    // En dev le backend renvoie le code : on le pré-remplit pour aller vite.
-    final code = auth.devCode;
-    if (code != null && Env.showDevOtpHint) _codeCtrl.text = code;
+    // En développement on pré-remplit le code fixe que le backend accepte en
+    // local. Il vient d'une constante, plus de la réponse du serveur : l'API ne
+    // renvoie aucun code, et une version de release n'embarque même pas
+    // cette ligne.
+    if (Env.showDevOtpHint) _codeCtrl.text = Env.devOtpCode;
   }
 
   Future<void> _verify() async {

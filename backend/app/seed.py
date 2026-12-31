@@ -15,6 +15,7 @@ from beanie import PydanticObjectId
 
 from app.core.config import settings
 from app.core.db import init_db, uri_sans_identifiants
+from app.core.environnement import est_environnement_de_travail, uri_mongo_locale
 from app.core.timeutils import combine_local, to_local, utcnow
 from app.services import public_code
 from app.models.documents import (
@@ -90,37 +91,9 @@ SALONS = [
 TAGS = ["fade", "degrade", "barbe", "balayage", "chignon", "mariee", "coloration"]
 
 
-#: Hôtes qui désignent la machine courante.
-HOTES_LOCAUX = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
-
-
-def _hote(entree: str) -> str:
-    """Le nom d'hôte seul, port et crochets IPv6 retirés."""
-    e = entree.strip()
-    if e.startswith("["):  # IPv6 littéral : [::1]:27017
-        return e[1 : e.index("]")] if "]" in e else e[1:]
-    return e.rsplit(":", 1)[0] if ":" in e else e
-
-
-def cible_locale(uri: str) -> bool:
-    """Vrai si l'URI désigne une base MongoDB sur cette machine.
-
-    `mongodb+srv://` est toujours distant : ce schéma n'existe que pour résoudre
-    un enregistrement DNS SRV, ce qu'une base locale n'a pas. Des identifiants
-    dans l'URI font aussi échouer le test — une base de développement n'en
-    demande pas, et une URI qui en porte vient presque toujours d'un copier
-    coller depuis la console de l'hébergeur.
-    """
-    prefixe = "mongodb://"
-    if not uri.startswith(prefixe):
-        return False
-    autorite = uri[len(prefixe) :].split("/", 1)[0].split("?", 1)[0]
-    if "@" in autorite:
-        return False
-    entrees = [e for e in autorite.split(",") if e.strip()]  # jeu de réplicas
-    if not entrees:
-        return False
-    return all(_hote(e) in HOTES_LOCAUX for e in entrees)
+#: Même règle que le reste du projet : la garde du semis et celle du code OTP
+#: de test posent exactement la même question, « suis-je sur un poste local ? ».
+cible_locale = uri_mongo_locale
 
 
 def refus_de_semer(*, env: str, uri: str, force: bool) -> str | None:
@@ -130,10 +103,10 @@ def refus_de_semer(*, env: str, uri: str, force: bool) -> str | None:
     recette distante ; rien ne sème la production, parce qu'aucune raison
     légitime ne demande d'en effacer le contenu.
     """
-    if env == "prod":
+    if not est_environnement_de_travail(env):
         return (
-            "ENV=prod — semer viderait la base de production. "
-            "Aucune option ne lève ce refus."
+            f"ENV={env!r} n'est pas un environnement de travail — semer viderait "
+            "la base de production. Aucune option ne lève ce refus."
         )
     if not cible_locale(uri) and not force:
         return (

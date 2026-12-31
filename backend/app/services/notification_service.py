@@ -2,16 +2,17 @@
 
 En dev (`SMS_PROVIDER=console`, `FCM_CREDENTIALS_FILE` vide) tout est loggé au lieu
 d'être envoyé : l'API reste utilisable sans compte Firebase ni crédit SMS.
+
+L'envoi de SMS lui-même a déménagé dans `app.services.sms`.
 """
 import logging
 
-import httpx
 from beanie import PydanticObjectId
 
 from app.core.config import settings
 from app.models.documents import Notification, User
 from app.models.enums import NotificationType
-from app.services import fcm
+from app.services import fcm, sms
 
 log = logging.getLogger("lamssa.notify")
 
@@ -66,22 +67,7 @@ async def notify_many(
         await notify(uid, type_, title, body, data)
 
 
-async def send_sms(phone: str, message: str) -> bool:
-    """SMS critique (OTP, rappel H-2). Retourne False si l'envoi a échoué."""
-    if settings.SMS_PROVIDER == "console" or settings.ENV != "prod":
-        log.info("[DEV SMS] %s -> %s", phone, message)
-        return True
-    if settings.SMS_PROVIDER == "twilio":
-        try:
-            async with httpx.AsyncClient(timeout=10) as client:
-                resp = await client.post(
-                    f"https://api.twilio.com/2010-04-01/Accounts/{settings.TWILIO_SID}/Messages.json",
-                    auth=(settings.TWILIO_SID, settings.TWILIO_TOKEN),
-                    data={"To": phone, "From": settings.TWILIO_FROM, "Body": message},
-                )
-                return resp.status_code < 400
-        except httpx.HTTPError as exc:
-            log.error("Twilio injoignable: %s", exc)
-            return False
-    log.warning("Provider SMS '%s' non implémenté", settings.SMS_PROVIDER)
-    return False
+#: Le SMS vit dans `app.services.sms`, qui ne dépend que de la configuration.
+#: Réexporté ici parce que les appelants historiques l'importent depuis ce
+#: module — leur demander de changer d'import n'apporterait rien.
+send_sms = sms.send_sms

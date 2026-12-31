@@ -10,10 +10,13 @@ class AuthRepository {
 
   final ApiClient _api;
 
-  /// Demande l'envoi d'un code. Renvoie le code en dev (`dev_code`), sinon null.
-  Future<String?> requestOtp(String phone) async {
-    final data = await _api.post('/auth/otp/request', body: {'phone': phone});
-    return (data as Map?)?['dev_code']?.toString();
+  /// Demande l'envoi d'un code par SMS.
+  ///
+  /// L'API ne renvoie jamais le code : une réponse HTTP est publique, et le
+  /// code n'y a pas sa place. En développement il se tape à la main
+  /// (`Env.devOtpCode`) ou se lit dans le log du serveur.
+  Future<void> requestOtp(String phone) async {
+    await _api.post('/auth/otp/request', body: {'phone': phone});
   }
 
   /// Vérifie le code et ouvre la session.

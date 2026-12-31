@@ -35,7 +35,7 @@ from app.core.db import close_db, init_db
 from app.core.responses import LamssaJSONResponse
 
 logging.basicConfig(
-    level=logging.INFO if settings.ENV != "prod" else logging.WARNING,
+    level=logging.WARNING if settings.is_prod else logging.INFO,
     format="%(asctime)s %(levelname)-7s %(name)s | %(message)s",
 )
 log = logging.getLogger("lamssa")

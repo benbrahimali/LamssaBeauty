@@ -44,7 +44,6 @@ class AuthController extends ChangeNotifier {
   AccountContext? _context;
   bool _busy = false;
   String? _error;
-  String? _devCode;
 
   AuthStatus get status => _status;
   AppUser? get user => _context?.user;
@@ -54,9 +53,6 @@ class AuthController extends ChangeNotifier {
   bool get canCreateSalon => _context?.canCreateSalon ?? false;
   bool get busy => _busy;
   String? get error => _error;
-
-  /// Code OTP renvoyé par le backend en dev — évite de fouiller les logs.
-  String? get devCode => _devCode;
 
   /// Espace affiché. Un gérant qui coupe lui-même peut basculer côté coiffeur.
   AppRole _viewAs = AppRole.client;
@@ -145,7 +141,7 @@ class AuthController extends ChangeNotifier {
   Future<bool> requestOtp(String phone) async {
     _setBusy(true);
     try {
-      _devCode = await _repo.requestOtp(phone);
+      await _repo.requestOtp(phone);
       return true;
     } on ApiException catch (e) {
       _error = e.message;
@@ -167,7 +163,6 @@ class AuthController extends ChangeNotifier {
       _viewAs = _context!.user.role;
       _alignView();
       _status = AuthStatus.loggedIn;
-      _devCode = null;
       // Sans attendre : la permission push ne doit pas retarder l'entrée dans l'app.
       unawaited(_push.registerForUser());
       return true;
