@@ -32,6 +32,7 @@ from app.api.v1 import (
 )
 from app.core.config import settings
 from app.core.db import close_db, init_db
+from app.core.environnement import uri_mongo_locale
 from app.core.responses import LamssaJSONResponse
 
 logging.basicConfig(
@@ -44,7 +45,18 @@ log = logging.getLogger("lamssa")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
-    log.info("LAMSSA API démarrée en mode %s", settings.ENV)
+    # En WARNING et non en INFO : en production le niveau est WARNING, et cette
+    # ligne était donc invisible précisément là où savoir dans quel mode tourne
+    # l'API compte le plus. C'est aussi le seul endroit où lire la valeur réelle
+    # d'ENV sans accès au tableau de bord de l'hébergeur.
+    log.warning(
+        "LAMSSA API démarrée — ENV=%r, production=%s, base=%s",
+        settings.ENV,
+        settings.is_prod,
+        "locale" if uri_mongo_locale(settings.MONGO_URI) else "distante",
+    )
+    for avertissement in settings.avertissements_demarrage():
+        log.error("%s", avertissement)
     yield
     await close_db()
 

@@ -191,6 +191,12 @@ class Settings(BaseSettings):
         `JWT_SECRET` laissé tel quel permet de forger le jeton de n'importe quel
         utilisateur, gérant compris. Mieux vaut un démarrage qui échoue bruyamment
         qu'une API en ligne avec une porte ouverte.
+
+        Ne sont fatals que les défauts qui **ouvrent** quelque chose en silence.
+        L'absence de fournisseur SMS n'en est pas un : elle n'expose rien, elle
+        empêche de se connecter, et `/auth/otp/request` le dit en 503. Couper
+        l'API entière pour cela priverait aussi de leurs rendez-vous les sessions
+        déjà ouvertes — voir `avertissements_demarrage`.
         """
         if not self.is_prod:
             return
@@ -203,16 +209,28 @@ class Settings(BaseSettings):
             )
         if self.PSP_WEBHOOK_SECRET == "change-me":
             problems.append("PSP_WEBHOOK_SECRET est resté à sa valeur par défaut")
-        from app.services.sms import sms_indisponible
-
-        raison_sms = sms_indisponible(self)
-        if raison_sms:
-            problems.append(f"SMS : {raison_sms} — personne ne pourrait se connecter")
         if problems:
             raise RuntimeError(
                 "Configuration de production incomplète :\n  - "
                 + "\n  - ".join(problems)
             )
+
+    def avertissements_demarrage(self) -> list[str]:
+        """Ce qui dégrade une fonctionnalité sans ouvrir de faille.
+
+        Affiché bruyamment au démarrage, dans tous les environnements, mais sans
+        empêcher l'API de servir le reste.
+        """
+        from app.services.sms import sms_indisponible
+
+        avertissements: list[str] = []
+        raison = sms_indisponible(self)
+        if raison:
+            avertissements.append(
+                f"Connexion par SMS indisponible — {raison}. "
+                "/auth/otp/request répondra 503."
+            )
+        return avertissements
 
 
 settings = Settings()

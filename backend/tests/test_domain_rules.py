@@ -113,14 +113,30 @@ def test_en_prod_un_secret_jwt_par_defaut_empeche_le_demarrage():
         ).assert_production_ready()
 
 
-def test_en_prod_sans_fournisseur_sms_le_demarrage_est_refuse():
-    """Sans SMS, aucun OTP ne part : personne ne peut se connecter."""
+def test_sans_fournisseur_sms_l_api_demarre_mais_le_dit_fort():
+    """Sans SMS, aucun OTP ne part : personne ne peut se connecter.
+
+    Ce test exigeait un refus de démarrage. Il n'en exige plus, et la raison
+    compte : l'absence de SMS n'**ouvre** rien — elle empêche de se connecter, et
+    `/auth/otp/request` le dit en 503. Couper l'API entière priverait aussi de
+    leurs rendez-vous les sessions déjà ouvertes, pour un problème qui n'expose
+    personne. Ce qui reste exigé, c'est que le défaut soit impossible à manquer.
+    """
     from app.core.config import Settings
 
-    with pytest.raises(RuntimeError, match="SMS_PROVIDER"):
-        Settings(
-            ENV="prod", JWT_SECRET="x" * 40, PSP_WEBHOOK_SECRET="vrai-secret"
-        ).assert_production_ready()
+    conf = Settings(
+        ENV="prod",
+        JWT_SECRET="x" * 40,
+        PSP_WEBHOOK_SECRET="vrai-secret",
+        SMS_PROVIDER="console",
+        _env_file=None,
+    )
+    conf.assert_production_ready()  # ne lève pas
+
+    avertissements = conf.avertissements_demarrage()
+    assert len(avertissements) == 1
+    assert "SMS" in avertissements[0]
+    assert "503" in avertissements[0]
 
 
 def test_en_prod_une_configuration_complete_demarre():
@@ -139,19 +155,58 @@ def test_en_prod_une_configuration_complete_demarre():
         TWILIO_SID="AC000",
         TWILIO_TOKEN="jeton",
         TWILIO_FROM="+15550000000",
+        _env_file=None,
     ).assert_production_ready()
 
 
-def test_en_prod_un_fournisseur_nomme_mais_sans_identifiants_est_refuse():
-    """Le cas que le test ci-dessus laissait passer."""
+def test_un_fournisseur_nomme_mais_sans_identifiants_est_signale():
+    """Nommer Twilio sans identifiant ne vaut pas mieux que ne rien nommer."""
     from app.core.config import Settings
 
-    with pytest.raises(RuntimeError, match="non configuré"):
+    conf = Settings(
+        ENV="prod",
+        JWT_SECRET="x" * 40,
+        PSP_WEBHOOK_SECRET="vrai-secret",
+        SMS_PROVIDER="twilio",
+        TWILIO_SID="",
+        TWILIO_TOKEN="",
+        TWILIO_FROM="",
+        _env_file=None,
+    )
+    avertissements = conf.avertissements_demarrage()
+    assert len(avertissements) == 1
+    assert "non configuré" in avertissements[0]
+
+
+def test_une_configuration_sms_complete_ne_dit_rien():
+    from app.core.config import Settings
+
+    conf = Settings(
+        ENV="prod",
+        JWT_SECRET="x" * 40,
+        PSP_WEBHOOK_SECRET="vrai-secret",
+        SMS_PROVIDER="twilio",
+        TWILIO_SID="AC000",
+        TWILIO_TOKEN="jeton",
+        TWILIO_FROM="+15550000000",
+        _env_file=None,
+    )
+    assert conf.avertissements_demarrage() == []
+
+
+def test_l_api_demarre_quelle_que_soit_la_valeur_d_env():
+    """Le prérequis du déploiement : aucune valeur d'ENV ne coupe le service.
+
+    Seuls les défauts qui ouvrent une porte en silence restent fatals.
+    """
+    from app.core.config import Settings
+
+    for env in ["dev", "test", "local", "prod", "production", "staging", ""]:
         Settings(
-            ENV="prod",
+            ENV=env,
             JWT_SECRET="x" * 40,
             PSP_WEBHOOK_SECRET="vrai-secret",
-            SMS_PROVIDER="twilio",
+            _env_file=None,
         ).assert_production_ready()
 
 
@@ -160,11 +215,10 @@ def test_tous_les_problemes_sont_signales_d_un_coup():
     from app.core.config import Settings
 
     with pytest.raises(RuntimeError) as exc:
-        Settings(ENV="prod").assert_production_ready()
+        Settings(ENV="prod", _env_file=None).assert_production_ready()
     message = str(exc.value)
     assert "JWT_SECRET" in message
     assert "PSP_WEBHOOK_SECRET" in message
-    assert "SMS_PROVIDER" in message
 
 
 # ── Cohérence du rôle (§2.5, §3.5) ───────────────────────────────────────────
