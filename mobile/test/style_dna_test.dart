@@ -177,6 +177,101 @@ void main() {
     });
   });
 
+  group('Du conseil à la prestation réelle', () {
+    const avecOffres = {
+      'face_detected': true,
+      'confidence': 0.8,
+      'recommendations': [
+        {
+          'goal': 'brushing',
+          'title_ar': 'بروشينڨ',
+          'advice_ar': '',
+          'items': [
+            {'name': 'Sleek brushing', 'name_ar': 'أملس', 'match_score': 90},
+          ],
+          'avoid_ar': <String>[],
+          'bookable': true,
+        },
+        {
+          'goal': 'makeup',
+          'title_ar': 'مكياج',
+          'advice_ar': '',
+          'items': [
+            {'name': 'Nude', 'name_ar': 'نيود', 'match_score': 88},
+          ],
+          'avoid_ar': <String>[],
+          'bookable': true,
+        },
+      ],
+      'styles': [
+        {'name': 'Sleek brushing', 'name_ar': 'أملس', 'match_score': 90},
+        {'name': 'Nude', 'name_ar': 'نيود', 'match_score': 88},
+      ],
+      'matches': {
+        'Sleek brushing': [
+          {
+            'staff_id': 'c1',
+            'staff_name': 'Rania',
+            'salon_id': 's1',
+            'salon_name': 'Rania Beauty Lounge',
+            'service_id': 'sv1',
+            'service_name': 'Brushing',
+            'service_name_ar': 'تجفيف',
+            'price': 30,
+            'duration_min': 45,
+            'distance_km': 1.2,
+            'matched_on': ['Brushing'],
+          },
+        ],
+      },
+    };
+
+    test('chaque proposition retrouve ses offres par son nom', () {
+      final result = StyleDnaResult.fromJson(Map<String, dynamic>.from(avecOffres));
+      final brushing = result.recommendations.first.items.single;
+
+      final offres = result.matchesFor(brushing);
+      expect(offres.single.serviceName, 'Brushing');
+      expect(offres.single.price, 30);
+      expect(offres.single.salonName, 'Rania Beauty Lounge');
+    });
+
+    test('une offre nomme la prestation réservable, pas le style', () {
+      // C'est le point du lot : « Nude » n'existe dans aucun catalogue, mais
+      // « Maquillage soirée » si. Le libellé affiché est celui du salon.
+      final result = StyleDnaResult.fromJson(Map<String, dynamic>.from(avecOffres));
+      final offre = result.matchesFor(result.recommendations.first.items.single).single;
+
+      expect(offre.label, 'تجفيف');
+      expect(offre.matchedOn, contains('Brushing'));
+    });
+
+    test('un objectif sans offre le dit plutôt que de rester vide', () {
+      final result = StyleDnaResult.fromJson(Map<String, dynamic>.from(avecOffres));
+      final maquillage = result.recommendations.last;
+
+      // Rien pour le maquillage dans ce jeu : l'écran doit pouvoir l'annoncer.
+      expect(
+        maquillage.items.any((i) => result.matchesFor(i).isNotEmpty),
+        isFalse,
+      );
+    });
+
+    test('sans position, aucune offre n\'est renvoyée', () {
+      final result = StyleDnaResult.fromJson({
+        ...avecOffres,
+        'matches': const <String, dynamic>{},
+      });
+      expect(result.matches, isEmpty);
+      expect(
+        result.recommendations.first.items.every(
+          (i) => result.matchesFor(i).isEmpty,
+        ),
+        isTrue,
+      );
+    });
+  });
+
   group('Le profil de présentation', () {
     test('le libellé affiché suit le style choisi', () {
       final profil = BeautyProfile.fromJson(const {'presentation': 'feminine'});

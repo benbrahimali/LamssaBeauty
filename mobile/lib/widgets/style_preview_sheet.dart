@@ -37,6 +37,9 @@ class StylePreviewSheet extends StatefulWidget {
     this.presentationLabel = '',
     this.occasion = '',
     this.selfie,
+    this.lat,
+    this.lng,
+    this.onBook,
   });
 
   /// Les transformations du look, dans l'ordre d'affichage.
@@ -55,12 +58,26 @@ class StylePreviewSheet extends StatefulWidget {
   /// Le selfie déjà analysé. Sans lui, seul l'aperçu générique est proposé.
   final File? selfie;
 
+  /// La position, quand on veut que la feuille cherche elle-même les salons.
+  ///
+  /// Les résultats d'analyse ne la passent pas : chaque carte y affiche déjà
+  /// ses offres. Un look rouvert depuis les favoris, lui, n'a plus rien — et
+  /// c'est là qu'il faut reposer la question.
+  final double? lat;
+  final double? lng;
+
+  /// Ouvre le profil du coiffeur, d'où part la réservation.
+  final void Function(String staffId)? onBook;
+
   static Future<void> show(
     BuildContext context, {
     required List<LookItem> items,
     String presentationLabel = '',
     String occasion = '',
     File? selfie,
+    double? lat,
+    double? lng,
+    void Function(String staffId)? onBook,
   }) {
     return showModalBottomSheet(
       context: context,
@@ -71,6 +88,9 @@ class StylePreviewSheet extends StatefulWidget {
         presentationLabel: presentationLabel,
         occasion: occasion,
         selfie: selfie,
+        lat: lat,
+        lng: lng,
+        onBook: onBook,
       ),
     );
   }
@@ -116,10 +136,27 @@ class _StylePreviewSheetState extends State<StylePreviewSheet> {
   static bool _sameSet(Set<String> a, Set<String> b) =>
       a.length == b.length && a.every(b.contains);
 
+  /// Où obtenir ce look. Chargé seulement quand une position est fournie.
+  LookOffers? _offers;
+
   @override
   void initState() {
     super.initState();
     _loadPreview();
+    if (widget.lat != null && widget.lng != null) _loadOffers();
+  }
+
+  Future<void> _loadOffers() async {
+    try {
+      final offres = await context.read<StyleDnaRepository>().offers(
+            items: widget.items,
+            lat: widget.lat,
+            lng: widget.lng,
+          );
+      if (mounted) setState(() => _offers = offres);
+    } on ApiException {
+      // Les salons sont un plus : leur absence ne doit pas masquer le look.
+    }
   }
 
   Future<void> _loadPreview() async {
@@ -329,6 +366,7 @@ class _StylePreviewSheetState extends State<StylePreviewSheet> {
           ],
           const SizedBox(height: 12),
           _buildSaveButton(),
+          if (_offers != null) _buildOffers(_offers!),
         ]),
       ),
     );
@@ -466,6 +504,79 @@ class _StylePreviewSheetState extends State<StylePreviewSheet> {
           style: AppTextStyle.dmSans(
               size: 13, color: AppColors.gold, weight: FontWeight.w600),
         ),
+      ),
+    );
+  }
+
+  /// Les salons qui font réellement ces prestations.
+  ///
+  /// Sans ce bloc, un look gardé reste un conseil que la personne doit
+  /// elle-même traduire en salon, prestation et prix.
+  Widget _buildOffers(LookOffers offres) {
+    final lignes = <Widget>[];
+    for (final item in widget.items) {
+      final trouvees = offres.forItem(item);
+      if (trouvees.isEmpty) continue;
+      for (final offre in trouvees.take(2)) {
+        lignes.add(_buildOfferRow(item, offre));
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 18),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('وين تلقاها',
+            style: AppTextStyle.dmSans(
+                size: 12, color: AppColors.sub, weight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        if (lignes.isEmpty)
+          Text(
+            // Deux causes, deux phrases : confondre « aucun salon ne fait ça »
+            // et « on ne sait pas où tu es » tromperait dans les deux sens.
+            offres.located
+                ? 'ما لقيناش صالون قريب يعمل هالخدمة'
+                : 'شارك موقعك باش نلقاولك صالون قريب',
+            style: AppTextStyle.dmSans(size: 11, color: AppColors.sub),
+          )
+        else
+          ...lignes,
+      ]),
+    );
+  }
+
+  Widget _buildOfferRow(LookItem item, StyleMatch offre) {
+    // `GestureDetector` et pas `InkWell` : celui-ci exige un `Material`
+    // au-dessus de lui, que la feuille n'a que par accident — elle vit
+    // d'habitude dans un `showModalBottomSheet`, mais elle ne doit pas en
+    // dépendre pour afficher une ligne.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: widget.onBook == null ? null : () => widget.onBook!(offre.staffId),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(children: [
+          Text(item.emoji, style: const TextStyle(fontSize: 14)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(
+                '${offre.label} · ${offre.salonName}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyle.dmSans(size: 12, color: AppColors.text),
+              ),
+              Text(
+                offre.distanceKm == null
+                    ? offre.staffName
+                    : '${offre.staffName} · ${offre.distanceKm} كم',
+                style: AppTextStyle.dmSans(size: 10, color: AppColors.sub),
+              ),
+            ]),
+          ),
+          Text('${offre.price.toStringAsFixed(0)} د',
+              style: AppTextStyle.dmSans(
+                  size: 12, color: AppColors.gold, weight: FontWeight.w700)),
+        ]),
       ),
     );
   }

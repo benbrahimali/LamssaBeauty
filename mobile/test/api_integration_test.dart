@@ -322,6 +322,53 @@ void main() {
       expect((await styleDna.looks()).map((l) => l.id), isNot(contains(look.id)));
     });
 
+    test('un look gardé retrouve des salons qui font la prestation', () async {
+      await login(clientPhone);
+      await styleDna.setProfile(presentation: Presentation.feminine);
+
+      // Tunis : le jeu de démo y place un salon avec un vrai « Brushing ».
+      // C'est l'exigence du lot — une recommandation de brushing doit tomber
+      // sur un brushing, pas sur une prestation dont le nom reprendrait le mot.
+      final offres = await styleDna.offers(
+        items: const [LookItem(goal: 'brushing', name: 'Sleek brushing')],
+        lat: 36.8625,
+        lng: 10.1658,
+      );
+
+      expect(offres.located, isTrue);
+      final trouvees = offres.matches['Sleek brushing'] ?? const [];
+      expect(trouvees, isNotEmpty,
+          reason: 'le seed publie « Brushing » chez Rania Beauty Lounge');
+      expect(
+        trouvees.first.serviceName.toLowerCase(),
+        contains('brushing'),
+      );
+      expect(trouvees.first.price, greaterThan(0));
+    });
+
+    test('une tenue ne renvoie aucun salon, jamais', () async {
+      await login(clientPhone);
+
+      // Aucun salon ne vend de vêtements : en proposer un serait inventer une
+      // prestation.
+      final offres = await styleDna.offers(
+        items: const [LookItem(goal: 'fashion', name: 'Linen jacket')],
+        lat: 36.8625,
+        lng: 10.1658,
+      );
+      expect(offres.matches, isEmpty);
+    });
+
+    test('sans position, aucun salon n’est proposé', () async {
+      await login(clientPhone);
+
+      final offres = await styleDna.offers(
+        items: const [LookItem(goal: 'brushing', name: 'Sleek brushing')],
+      );
+      expect(offres.located, isFalse);
+      expect(offres.matches, isEmpty);
+    });
+
     test('effacer le profil efface aussi les looks gardés', () async {
       await login(clientPhone);
       await styleDna.setProfile(presentation: Presentation.feminine);

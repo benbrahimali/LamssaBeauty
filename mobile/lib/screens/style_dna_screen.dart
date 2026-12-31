@@ -68,6 +68,13 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
 
   bool _busy = false;
 
+  /// La position était-elle connue au moment de l'analyse ?
+  ///
+  /// Sans elle, le serveur ne propose aucun salon — et « aucun salon » ne veut
+  /// alors pas dire « aucun salon ne fait ça », mais « on ne sait pas où tu
+  /// es ». Les deux messages ne disent pas la même chose.
+  bool _hadPosition = false;
+
   /// Les looks gardés. Chargés à l'ouverture de l'écran : c'est ce qu'on veut
   /// revoir en premier quand on revient, avant de refaire une analyse.
   List<SavedLook> _looks = const [];
@@ -270,6 +277,7 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
       // redemande pas ici — une popup de permission au milieu de l'analyse
       // ferait perdre le fil.
       final salons = context.read<SalonsController>();
+      _hadPosition = salons.lat != null && salons.lng != null;
       final result = await context.read<StyleDnaRepository>().analyze(
             selfie,
             goals: _selectedGoals.toList(),
@@ -801,7 +809,7 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
               IconButton(
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                onPressed: () => _openLook(look.items),
+                onPressed: () => _openLook(look.items, chercherSalons: true),
                 icon: const Icon(Icons.visibility_outlined,
                     size: 18, color: AppColors.gold),
               ),
@@ -1433,7 +1441,41 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
                 : null,
           );
         }),
+        if (reco.bookable && reco.items.isNotEmpty)
+          _buildNoOfferNote(result, reco),
         if (reco.avoidAr.isNotEmpty) _buildAvoidList(reco.avoidAr),
+      ]),
+    );
+  }
+
+  /// Dit pourquoi aucun salon n'est proposé, au lieu de laisser un vide.
+  ///
+  /// Deux raisons très différentes : on ne sait pas où est la personne, ou
+  /// aucun salon du coin ne fait cette prestation. Les confondre laisserait
+  /// croire que la fonctionnalité est cassée dans un cas, et que le service
+  /// n'existe pas dans l'autre.
+  Widget _buildNoOfferNote(StyleDnaResult result, GoalRecommendation reco) {
+    final trouve = reco.items.any((i) => result.matchesFor(i).isNotEmpty);
+    if (trouve) return const SizedBox.shrink();
+
+    final texte = _hadPosition
+        ? 'ما لقيناش صالون قريب يعمل هالخدمة'
+        : 'شارك موقعك باش نلقاولك صالون قريب يعملها';
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 4),
+      child: Row(children: [
+        Icon(
+          _hadPosition
+              ? Icons.storefront_outlined
+              : Icons.location_off_outlined,
+          size: 14,
+          color: AppColors.sub,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(texte,
+              style: GoogleFonts.dmSans(fontSize: 11, color: AppColors.sub)),
+        ),
       ]),
     );
   }
@@ -1448,14 +1490,23 @@ class _StyleDnaScreenState extends State<StyleDnaScreen>
     _openLook([LookItem.ofSuggestion(goal, item)]);
   }
 
-  void _openLook(List<LookItem> items) {
+  /// Ouvre un look.
+  ///
+  /// `chercherSalons` n'est vrai que pour un look rouvert depuis les favoris :
+  /// dans les résultats d'analyse, chaque carte affiche déjà ses offres, et les
+  /// répéter dans la feuille serait du doublon.
+  void _openLook(List<LookItem> items, {bool chercherSalons = false}) {
     if (items.isEmpty) return;
+    final salons = context.read<SalonsController>();
     StylePreviewSheet.show(
       context,
       items: items,
       presentationLabel: _profile?.labelAr ?? '',
       occasion: _occasion ?? '',
       selfie: _selfie,
+      lat: chercherSalons ? salons.lat : null,
+      lng: chercherSalons ? salons.lng : null,
+      onBook: widget.onGoStaff,
     );
   }
 

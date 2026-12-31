@@ -48,6 +48,20 @@ class _FauxStyleDna extends StyleDnaRepository {
     return Uint8List.fromList(_jpeg);
   }
 
+  /// Les salons qui font les prestations du look, quand on les demande.
+  LookOffers? offersToReturn;
+  int offersCalls = 0;
+
+  @override
+  Future<LookOffers> offers({
+    required List<LookItem> items,
+    double? lat,
+    double? lng,
+  }) async {
+    offersCalls++;
+    return offersToReturn ?? const LookOffers();
+  }
+
   @override
   Future<SavedLook> saveLook({
     required List<LookItem> items,
@@ -74,6 +88,8 @@ Future<void> _open(
   _FauxStyleDna repo, {
   required List<LookItem> items,
   File? selfie,
+  double? lat,
+  double? lng,
 }) async {
   tester.view.physicalSize = const Size(1080, 2400);
   tester.view.devicePixelRatio = 3;
@@ -85,7 +101,12 @@ Future<void> _open(
       child: MaterialApp(
         home: Directionality(
           textDirection: TextDirection.rtl,
-          child: StylePreviewSheet(items: items, selfie: selfie),
+          child: StylePreviewSheet(
+            items: items,
+            selfie: selfie,
+            lat: lat,
+            lng: lng,
+          ),
         ),
       ),
     ),
@@ -318,6 +339,64 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(repo.savedItems?.map((i) => i.goal), ['hair_color']);
+    });
+
+    testWidgets('sans position, les salons ne sont même pas cherchés',
+        (tester) async {
+      final repo = _FauxStyleDna();
+      await _open(tester, repo, items: const [_coupe]);
+
+      // Les résultats d'analyse affichent déjà leurs offres carte par carte :
+      // les répéter ici serait du doublon, et un appel pour rien.
+      expect(repo.offersCalls, 0);
+    });
+
+    testWidgets('un look rouvert retrouve son salon et son prix',
+        (tester) async {
+      final repo = _FauxStyleDna()
+        ..offersToReturn = const LookOffers(located: true, matches: {
+          'Fade': [
+            StyleMatch(
+              staffId: 'c1',
+              salonId: 's1',
+              serviceId: 'sv1',
+              staffName: 'Ahmed',
+              salonName: 'Barbier El Menzah',
+              serviceName: 'Skin fade',
+              serviceNameAr: 'فايد',
+              price: 25,
+              distanceKm: 1.4,
+            ),
+          ],
+        });
+
+      await _open(tester, repo,
+          items: const [_coupe], lat: 36.8065, lng: 10.1815);
+
+      expect(repo.offersCalls, 1);
+      expect(find.text('وين تلقاها'), findsOneWidget);
+      expect(find.textContaining('Barbier El Menzah'), findsOneWidget);
+      expect(find.textContaining('25'), findsOneWidget);
+    });
+
+    testWidgets('aucun salon du coin ne fait la prestation : on le dit',
+        (tester) async {
+      final repo = _FauxStyleDna()
+        ..offersToReturn = const LookOffers(located: true);
+      await _open(tester, repo, items: const [_coupe], lat: 36.8, lng: 10.18);
+
+      expect(find.textContaining('ما لقيناش صالون قريب'), findsOneWidget);
+    });
+
+    testWidgets('ne pas savoir où est la personne n\'est pas la même chose',
+        (tester) async {
+      // Confondre les deux laisserait croire que la fonctionnalité est cassée
+      // dans un cas, et que la prestation n'existe pas dans l'autre.
+      final repo = _FauxStyleDna()
+        ..offersToReturn = const LookOffers(located: false);
+      await _open(tester, repo, items: const [_coupe], lat: 36.8, lng: 10.18);
+
+      expect(find.textContaining('شارك موقعك'), findsOneWidget);
     });
 
     testWidgets('l\'illustration n\'est demandée que pour une transformation',

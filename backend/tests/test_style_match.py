@@ -174,3 +174,127 @@ def test_le_rayon_par_defaut_reste_a_l_echelle_d_une_ville():
 def test_on_ne_propose_pas_plus_de_trois_offres_par_coupe():
     """Au-delà, l'écran devient un annuaire et ne décide plus rien."""
     assert style_match.MAX_MATCHES_PER_STYLE == 3
+
+
+# ── Du conseil à la prestation réelle (LOT 3) ────────────────────────────────
+class FakeReco:
+    def __init__(self, goal, items):
+        self.goal = goal
+        self.items = list(items)
+
+
+def test_l_arabe_survit_a_la_normalisation():
+    """L'ancienne version encodait en ASCII : tout mot arabe devenait vide, donc
+    un salon qui saisit son catalogue en arabe ne correspondait à rien."""
+    assert style_match._fold("صباغة") != ""
+    assert style_match._fold("صِبَاغَة") == style_match._fold("صباغة")
+
+
+def test_les_variantes_d_une_lettre_arabe_se_rejoignent():
+    """Un salon écrit « صباغه », un autre « صباغة » : c'est le même mot."""
+    assert style_match._fold("صباغه") == style_match._fold("صباغة")
+
+
+def test_le_nom_arabe_d_une_prestation_compte():
+    """Un salon qui saisit « صباغة » et rien d'autre offre bien une coloration."""
+    service = FakeService("Service 3", name_ar="صباغة")
+    assert style_match.serves_goal(
+        service, {style_match._fold("صباغة")}
+    ) is True
+
+
+def test_un_brushing_conseille_trouve_un_brushing():
+    """L'exigence du lot : la recommandation doit atterrir sur la prestation
+    correspondante, quel que soit le nom du style."""
+    from app.models.enums import StyleGoal
+    from app.services.beauty_service import goal_vocabulary
+
+    vocabulaire = {style_match._fold(m) for m in goal_vocabulary(StyleGoal.BRUSHING)}
+    assert style_match.serves_goal(FakeService("Brushing"), vocabulaire) is True
+    assert style_match.serves_goal(FakeService("Coupe homme"), vocabulaire) is False
+
+
+def test_un_maquillage_conseille_trouve_un_maquillage():
+    """« Nude » n'apparaît dans aucun catalogue, « Maquillage soirée » si.
+
+    C'est précisément ce que l'ancien rapprochement ratait : il cherchait les
+    mots du style, donc un conseil de maquillage ne menait nulle part.
+    """
+    from app.models.enums import StyleGoal
+    from app.services.beauty_service import goal_vocabulary
+
+    vocabulaire = {style_match._fold(m) for m in goal_vocabulary(StyleGoal.MAKEUP)}
+    assert style_match.serves_goal(FakeService("Maquillage soirée"), vocabulaire) is True
+    assert style_match.serves_goal(FakeService("Brushing"), vocabulaire) is False
+
+
+def test_une_coloration_ne_tombe_pas_sur_une_manucure():
+    from app.models.enums import StyleGoal
+    from app.services.beauty_service import goal_vocabulary
+
+    vocabulaire = {style_match._fold(m) for m in goal_vocabulary(StyleGoal.HAIR_COLOR)}
+    assert style_match.serves_goal(FakeService("Manucure"), vocabulaire) is False
+    assert style_match.serves_goal(FakeService("Coloration"), vocabulaire) is True
+
+
+def test_une_tenue_n_a_aucun_vocabulaire_donc_aucune_offre():
+    """Aucun salon ne vend de vêtements : lui inventer un vocabulaire
+    reviendrait à chercher une prestation qui n'existe pas."""
+    assert style_match.serves_goal(FakeService("Pack mariée complet"), set()) is False
+
+
+@pytest.mark.asyncio
+async def test_sans_position_aucun_objectif_n_est_rapproche():
+    recos = [FakeReco("brushing", [FakeStyle("Brushing lisse", ["أملس"])])]
+    assert await style_match.find_goal_matches(recos, lat=None, lng=None) == {}
+
+
+@pytest.mark.asyncio
+async def test_sans_recommandation_rien_n_est_cherche():
+    assert await style_match.find_goal_matches([], lat=36.8, lng=10.18) == {}
+
+
+def test_chaque_objectif_reservable_sait_nommer_sa_prestation():
+    """Sans vocabulaire, un objectif réservable ne trouverait jamais de salon —
+    le conseil resterait sans suite, ce que ce lot corrige."""
+    from app.models.enums import StyleGoal
+    from app.services.beauty_service import BOOKABLE_GOALS, goal_vocabulary
+
+    for goal in BOOKABLE_GOALS:
+        assert goal_vocabulary(goal), goal
+
+
+def test_une_tenue_n_est_pas_reservable_et_n_a_pas_de_vocabulaire():
+    from app.models.enums import StyleGoal
+    from app.services.beauty_service import BOOKABLE_GOALS, goal_vocabulary
+
+    assert StyleGoal.FASHION not in BOOKABLE_GOALS
+    assert goal_vocabulary(StyleGoal.FASHION) == set()
+
+
+@pytest.mark.parametrize(
+    "objectif,nom,nom_ar,attendu",
+    [
+        # Le catalogue réel du jeu de démo, dans les deux langues.
+        ("haircut", "Coupe homme", "قص شعر", True),
+        ("haircut", "Manucure", "مانيكير", False),
+        ("beard", "Barbe", "لحية", True),
+        ("brushing", "Brushing", "تجفيف", True),
+        ("brushing", "Coloration", "صباغة", False),
+        ("hair_color", "Coloration", "صباغة", True),
+        ("hairstyle", "Chignon", "شينيون", True),
+        ("makeup", "Maquillage soirée", "مكياج", True),
+        ("makeup", "Soin capillaire", "علاج الشعر", False),
+        ("beauty", "Manucure", "مانيكير", True),
+        # Saisi en arabe seulement : le salon offre bien la prestation.
+        ("hair_color", "Service 3", "صباغة", True),
+        ("makeup", "Service 7", "مكياج", True),
+    ],
+)
+def test_le_catalogue_reel_est_rapproche_du_bon_metier(objectif, nom, nom_ar, attendu):
+    from app.models.enums import StyleGoal
+    from app.services.beauty_service import goal_vocabulary
+
+    service = FakeService(nom, name_ar=nom_ar)
+    vocabulaire = goal_vocabulary(StyleGoal(objectif))
+    assert style_match.serves_goal(service, vocabulaire) is attendu

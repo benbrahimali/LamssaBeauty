@@ -35,7 +35,11 @@ from app.schemas.beauty import (
     SavedLookOut,
 )
 from app.services import beauty_service, image_gen_service
-from app.services.style_match import find_matches
+from app.services.style_match import (
+    find_goal_matches,
+    find_item_matches,
+    find_matches,
+)
 from app.services.style_dna_service import (
     StyleDnaResult,
     analyze_selfie,
@@ -458,6 +462,40 @@ async def save_look(body: SavedLookIn, user: User = Depends(current_user)):
     return _look_out(look)
 
 
+@router.post(
+    "/offers",
+    summary="Où obtenir ce look",
+)
+async def look_offers(
+    body: SavedLookIn,
+    lat: float | None = Query(None),
+    lng: float | None = Query(None),
+    user: User = Depends(current_user),
+):
+    """Les salons qui font réellement les prestations de ce look.
+
+    Reposée à chaque fois, jamais stockée avec le look : un salon ferme, change
+    ses tarifs, retire une prestation. Une réponse gardée vieillirait en
+    silence et enverrait le client chez quelqu'un qui ne fait plus la chose.
+
+    Sans position, on ne renvoie rien — proposer un salon de Sfax à un client
+    de Tunis serait pire qu'un conseil sans suite.
+    """
+    demandes = []
+    for item in body.items:
+        objectif = _goal_of(item.goal)
+        if beauty_service.is_bookable(objectif):
+            demandes.append((objectif, item.name))
+
+    offres = await find_item_matches(demandes, lat=lat, lng=lng)
+    return {
+        "matches": {nom: [m.model_dump() for m in liste] for nom, liste in offres.items()},
+        # L'app doit pouvoir distinguer « aucun salon ne fait ça » de « on ne
+        # sait pas où tu es » : ce ne sont pas le même message.
+        "located": lat is not None and lng is not None,
+    }
+
+
 @router.delete(
     "/looks/{look_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -517,6 +555,15 @@ async def analyze(
         answers=_parse_answers(answers),
         hint=hint,
     )
-    if result.face_detected and result.styles:
-        result.matches = await find_matches(result.styles, lat=lat, lng=lng)
+    if result.face_detected:
+        # Avec des objectifs, chaque proposition est rapprochée du *métier*
+        # demandé : un brushing conseillé cherche un brushing, pas un service
+        # dont le nom reprendrait le mot « brushing ». Sans objectif, l'analyse
+        # est libre et on retombe sur le rapprochement par les mots.
+        if result.recommendations:
+            result.matches = await find_goal_matches(
+                result.recommendations, lat=lat, lng=lng
+            )
+        elif result.styles:
+            result.matches = await find_matches(result.styles, lat=lat, lng=lng)
     return result

@@ -596,3 +596,66 @@ def tryon_instruction(items: list[LookItem]) -> str:
         "Ne change rien qui ne soit pas listé ci-dessus. Rendu photoréaliste, "
         "même cadrage et même éclairage que la photo d'origine."
     )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Du conseil à la prestation réelle (§2.4 — LOT 3)
+# ─────────────────────────────────────────────────────────────────────────────
+#: Comment un salon tunisien nomme **le métier** de chaque objectif, dans son
+#: catalogue.
+#:
+#: C'est le chaînon qui manquait. Le rapprochement ne regardait que les mots de
+#: la coupe conseillée : « Skin fade » trouvait le service « Skin fade », mais un
+#: maquillage appelé « Nude » ne trouvait rien — aucun catalogue ne contient le
+#: mot « nude », alors que « Maquillage soirée » est juste là. On cherche donc
+#: d'abord la prestation (un brushing est un brushing), et les mots du style ne
+#: servent plus qu'à classer.
+#:
+#: Le français et l'arabe y figurent tous les deux : les salons saisissent dans
+#: l'un, dans l'autre, ou dans les deux.
+GOAL_VOCABULARY: dict[StyleGoal, set[str]] = {
+    StyleGoal.HAIRCUT: {
+        "coupe", "coup", "cut", "haircut", "fade", "degrade", "dégradé",
+        "taper", "crop", "coiffure", "homme", "femme", "enfant",
+        "قص", "قصة", "حلاقة", "فايد", "تدريج",
+    },
+    StyleGoal.BEARD: {
+        "barbe", "beard", "rasage", "moustache",
+        "لحية", "ذقن", "حلاقة",
+    },
+    StyleGoal.BRUSHING: {
+        "brushing", "brush", "lissage", "sechage", "séchage", "blowout",
+        "تجفيف", "بروشينغ", "بروشينج", "تمليس",
+    },
+    StyleGoal.HAIRSTYLE: {
+        "chignon", "coiffure", "tresse", "attache", "updo", "styling",
+        "شينيون", "تسريحة", "ضفيرة", "ضفاير",
+    },
+    StyleGoal.HAIR_COLOR: {
+        "coloration", "couleur", "color", "teinture", "nuance",
+        "صباغة", "لون", "كولور",
+    },
+    StyleGoal.HIGHLIGHTS: {
+        "meches", "mèches", "balayage", "ombre", "highlights", "ombré",
+        "مياش", "باليا", "باليااج", "خصل",
+    },
+    StyleGoal.MAKEUP: {
+        "maquillage", "makeup", "mariee", "mariée", "soiree", "soirée",
+        "مكياج", "ميكاب", "عروسة", "عروس",
+    },
+    StyleGoal.BEAUTY: {
+        "soin", "soins", "sourcils", "epilation", "épilation", "manucure",
+        "pedicure", "pédicure", "ongles", "cils", "facial", "beaute", "beauté",
+        "علاج", "عناية", "حواجب", "مانيكير", "أظافر", "رموش",
+    },
+}
+
+
+def goal_vocabulary(goal: StyleGoal) -> set[str]:
+    """Les mots qui nomment la prestation de cet objectif.
+
+    Vide pour « tenue » : il n'existe pas de prestation de salon qui vende des
+    vêtements, et lui inventer un vocabulaire reviendrait à chercher un salon
+    qui n'existe pas.
+    """
+    return GOAL_VOCABULARY.get(goal, set())

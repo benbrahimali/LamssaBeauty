@@ -156,6 +156,38 @@ class StyleDnaRepository {
 
   Future<void> deleteLook(String id) => _api.delete('/style-dna/looks/$id');
 
+  /// Les salons qui font réellement les prestations de ce look.
+  ///
+  /// Posée au moment où on y répond, jamais gardée avec le look : un salon
+  /// ferme, change ses prix, retire une prestation. Une réponse stockée
+  /// vieillirait en silence.
+  Future<LookOffers> offers({
+    required List<LookItem> items,
+    double? lat,
+    double? lng,
+  }) async {
+    final data = await _api.post(
+      '/style-dna/offers',
+      body: {'items': items.map((i) => i.toSaved()).toList()},
+      query: {
+        if (lat != null && lng != null) 'lat': '$lat',
+        if (lat != null && lng != null) 'lng': '$lng',
+      },
+    ) as Map<String, dynamic>;
+
+    return LookOffers(
+      located: data['located'] == true,
+      matches: ((data['matches'] as Map?) ?? const {}).map(
+        (key, value) => MapEntry(
+          key.toString(),
+          ((value as List?) ?? const [])
+              .map((e) => StyleMatch.fromJson(Map<String, dynamic>.from(e as Map)))
+              .toList(),
+        ),
+      ),
+    );
+  }
+
   /// Avec [lat]/[lng], le serveur relie chaque proposition réservable aux
   /// salons qui savent la faire autour du client. Sans position, l'analyse
   /// reste un conseil.
@@ -496,6 +528,22 @@ class LookItem {
   };
 
   bool get isTryonable => tryonable.contains(goal);
+}
+
+/// Où obtenir un look, et si la question avait un sens.
+///
+/// `located` sépare « aucun salon du coin ne fait ça » de « on ne sait pas où
+/// tu es » : confondre les deux laisserait croire que la fonctionnalité est
+/// cassée dans un cas, et que la prestation n'existe pas dans l'autre.
+class LookOffers {
+  final Map<String, List<StyleMatch>> matches;
+  final bool located;
+
+  const LookOffers({this.matches = const {}, this.located = false});
+
+  List<StyleMatch> forItem(LookItem item) => matches[item.name] ?? const [];
+
+  bool get isEmpty => matches.isEmpty;
 }
 
 /// Un look mis de côté. Il ne contient aucune photo personnelle : seulement ce
