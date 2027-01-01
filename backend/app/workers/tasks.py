@@ -3,7 +3,7 @@ import logging
 from datetime import timedelta, datetime
 
 from app.core.config import settings
-from app.core.timeutils import local_day_bounds, to_local, utcnow
+from app.core.timeutils import local_day_bounds, to_local, tronque_ms, utcnow
 from app.models.documents import Booking, CashClosure, Salon, StaffMember, User
 from app.models.enums import BookingStatus, NotificationType, PaymentStatus, SalonStatus
 from app.services.notification_service import notify, send_sms
@@ -263,7 +263,9 @@ async def announce_promotion(promo) -> bool:
         promo_headline,
     )
 
-    now = utcnow()
+    # Tronquée à la milliseconde, la précision que Mongo conserve : l'objet en
+    # mémoire et la base disent ainsi la même chose.
+    now = tronque_ms(utcnow())
     # Premier tri, sur ce que l'objet sait déjà : période, annulation, case
     # « prévenir ». Inutile d'écrire en base pour une promotion de la semaine
     # prochaine.

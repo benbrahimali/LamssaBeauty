@@ -20,7 +20,7 @@ from fastapi import (
 
 from app.core.deps import can_see_salon, get_salon
 from app.core.security import current_user, optional_user, require_role
-from app.core.timeutils import to_local, utcnow
+from app.core.timeutils import to_local, tronque_ms, utcnow
 from app.models.documents import (
     CashClosure,
     Product,
@@ -321,7 +321,10 @@ async def _annoncer_nouveaute(salon_id, salon_name: str, product: Product) -> No
     """
     from app.services.promotion_service import promo_audience
 
-    now = utcnow()
+    # Tronquée à la milliseconde, la forme sous laquelle Mongo la rendra :
+    # la marque qu'on garde pour la libération vaut alors exactement celle
+    # qui est en base, et toute relecture peut la comparer sans surprise.
+    now = tronque_ms(utcnow())
     revendique, precedente = await _revendiquer_nouveaute(salon_id, now)
     if not revendique:
         return

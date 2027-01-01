@@ -455,3 +455,60 @@ class TestLeCronNeTouchePasAuxNouveautes:
         source = inspect.getsource(internal.run_cron)
         assert "cron:verrou" in source
         assert "nx=True" in source
+
+
+class TestPrecisionDesDates:
+    """MongoDB stocke les dates à la milliseconde, Python les fabrique à la
+    microseconde : la date relue ne vaut pas celle qu'on a écrite.
+
+    Un filtre Mongo n'en souffre pas — le pilote tronque aussi la valeur
+    cherchée, ce que `tests/integration/test_annonce_mongo.py` établit contre
+    un vrai serveur. Ce qui casserait, c'est une comparaison faite en Python
+    entre les deux. Tronquer à l'écriture évite d'avoir à s'en souvenir.
+    """
+
+    def test_la_troncature_survit_a_un_aller_retour_bson(self):
+        import bson
+        from bson.codec_options import CodecOptions
+
+        from app.core.timeutils import tronque_ms, utcnow
+
+        # Le client de l'app lit les dates en UTC conscient du fuseau.
+        options = CodecOptions(tz_aware=True, tzinfo=timezone.utc)
+
+        def aller_retour(valeur):
+            return bson.BSON.encode({"d": valeur}).decode(codec_options=options)["d"]
+
+        brute = utcnow()
+        assert aller_retour(brute) != brute, "le piège a disparu, ce test ne sert plus"
+
+        tronquee = tronque_ms(brute)
+        assert aller_retour(tronquee) == tronquee
+
+    def test_la_troncature_ne_deplace_pas_la_date(self):
+        from app.core.timeutils import tronque_ms
+
+        précise = datetime(2027, 1, 1, 12, 0, 0, 627325, tzinfo=timezone.utc)
+        assert tronque_ms(précise) == datetime(
+            2027, 1, 1, 12, 0, 0, 627000, tzinfo=timezone.utc
+        )
+
+    def test_une_date_deja_ronde_ne_bouge_pas(self):
+        from app.core.timeutils import tronque_ms
+
+        assert tronque_ms(MAINTENANT) == MAINTENANT
+
+    def test_le_fuseau_est_conservé(self):
+        """Perdre le fuseau ferait comparer un UTC à une heure locale."""
+        from app.core.timeutils import tronque_ms
+
+        assert tronque_ms(MAINTENANT).tzinfo == timezone.utc
+
+    @pytest.mark.asyncio
+    async def test_la_marque_posee_est_tronquee(self, nouveaute_isolee):
+        """La preuve au point d'écriture : si elle ne l'était pas, le filtre
+        de libération ne la retrouverait pas."""
+        produits, _, collection = nouveaute_isolee
+        await produits._annoncer_nouveaute("s1", "Rania Beauty", produit())
+        marque = collection.documents["s1"]["products_announced_at"]
+        assert marque.microsecond % 1000 == 0
