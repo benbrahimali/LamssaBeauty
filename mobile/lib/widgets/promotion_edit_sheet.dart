@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api_exception.dart';
 import '../core/money.dart';
+import '../core/nombres.dart';
 import '../data/models.dart';
 import '../data/product.dart';
 import '../data/promotion.dart';
@@ -71,6 +71,43 @@ class _PromotionEditSheetState extends State<PromotionEditSheet> {
   bool _annoncer = true;
   bool _saving = false;
 
+  /// Vrai dès la première tentative : les erreurs n'apparaissent qu'ensuite.
+  bool _tente = false;
+
+  /// Pourquoi la cible ne convient pas, ou `null`.
+  String? get _erreurCible {
+    if (_choix.isEmpty) {
+      return _target == PromotionTarget.product
+          ? 'زيد منتج قبل ما تعمل عرض عليه'
+          : 'زيد خدمة قبل ما تعمل عرض عليها';
+    }
+    return _cibleId == null ? 'اختار المنتج ولا الخدمة' : null;
+  }
+
+  /// Pourquoi la remise ne convient pas, ou `null`.
+  ///
+  /// Le message dit la borne franchie, et non « valeur invalide » : une remise
+  /// refusée sans raison se retente à l'identique.
+  String? get _erreurValeur {
+    final brut = _valeur.text.trim();
+    if (brut.isEmpty) {
+      return _enPourcentage ? 'اكتب نسبة التخفيض' : 'اكتب ثمن العرض';
+    }
+    final saisie = lireMontant(brut);
+    if (saisie == null) return 'اكتب رقم صحيح';
+    if (_enPourcentage) {
+      if (saisie <= 0) return 'النسبة لازم تكون أكبر من صفر';
+      if (saisie > 90) return 'أقصى تخفيض 90%';
+      return null;
+    }
+    final base = _prixCible;
+    if (saisie < 0) return 'الثمن ما ينجمش يكون بالسالب';
+    if (base != null && saisie >= base) {
+      return 'ثمن العرض لازم يكون أرخص من ${formatDt(base)}';
+    }
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -99,7 +136,7 @@ class _PromotionEditSheetState extends State<PromotionEditSheet> {
   /// Ce que le client paiera, pour que le gérant le voie avant de valider.
   double? get _apercu {
     final base = _prixCible;
-    final saisie = double.tryParse(_valeur.text.replaceAll(',', '.'));
+    final saisie = lireMontant(_valeur.text);
     if (base == null || saisie == null) return null;
     if (_enPourcentage) {
       if (saisie <= 0 || saisie > 90) return null;
@@ -110,11 +147,13 @@ class _PromotionEditSheetState extends State<PromotionEditSheet> {
   }
 
   Future<void> _creer() async {
-    final saisie = double.tryParse(_valeur.text.replaceAll(',', '.'));
-    if (_cibleId == null || saisie == null || _apercu == null) {
-      showAppSnack(context, 'اختار الخدمة ولا المنتج واكتب تخفيض صحيح');
-      return;
-    }
+    // Comme pour la fiche produit : le bouton reste actif, et l'appui fait
+    // apparaître ce qui manque sous le champ concerné. Un bandeau qui s'efface
+    // en trois secondes, derrière le clavier, ne se lit pas.
+    setState(() => _tente = true);
+    if (_erreurCible != null || _erreurValeur != null) return;
+
+    final saisie = lireMontant(_valeur.text)!;
 
     setState(() => _saving = true);
     try {
@@ -198,16 +237,29 @@ class _PromotionEditSheetState extends State<PromotionEditSheet> {
             _typeCible(),
             const SizedBox(height: 12),
             _listeCibles(),
+            if (_tente && _erreurCible != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(_erreurCible!,
+                      style: AppTextStyle.dmSans(size: 12, color: AppColors.red)),
+                ),
+              ),
             const SizedBox(height: 16),
             _formeRemise(),
             const SizedBox(height: 12),
             TextField(
               controller: _valeur,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+              inputFormatters: [montantFormatter],
               onChanged: (_) => setState(() {}),
               style: AppTextStyle.dmSans(),
-              decoration: _deco(_enPourcentage ? 'نسبة التخفيض (%)' : 'ثمن العرض (DT)'),
+              decoration: _deco(
+                _enPourcentage ? 'نسبة التخفيض (%)' : 'ثمن العرض (DT)',
+                requis: true,
+                erreur: _tente ? _erreurValeur : null,
+              ),
             ),
             const SizedBox(height: 12),
             _periode(),
@@ -456,14 +508,46 @@ class _PromotionEditSheetState extends State<PromotionEditSheet> {
     ]);
   }
 
-  InputDecoration _deco(String hint) => InputDecoration(
+  /// Même forme que la fiche produit : un libellé qui reste, et l'erreur sous
+  /// le champ plutôt qu'un bandeau qui s'efface.
+  InputDecoration _deco(
+    String libelle, {
+    String? hint,
+    bool requis = false,
+    String? erreur,
+  }) =>
+      InputDecoration(
+        label: Text.rich(TextSpan(children: [
+          TextSpan(text: libelle),
+          if (requis)
+            TextSpan(
+              text: ' *',
+              style: AppTextStyle.dmSans(size: 13, color: AppColors.gold),
+            ),
+        ])),
+        labelStyle: AppTextStyle.dmSans(size: 13, color: AppColors.sub),
+        floatingLabelBehavior: FloatingLabelBehavior.always,
         hintText: hint,
         hintStyle: AppTextStyle.dmSans(size: 13, color: AppColors.sub),
+        errorText: erreur,
+        errorStyle: AppTextStyle.dmSans(size: 12, color: AppColors.red),
         filled: true,
         fillColor: AppColors.card2,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.red),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.red),
         ),
       );
 }

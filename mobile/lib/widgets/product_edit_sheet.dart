@@ -2,12 +2,12 @@ import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api_exception.dart';
 import '../core/env.dart';
+import '../core/nombres.dart';
 import '../data/product.dart';
 import '../data/repositories/product_repository.dart';
 import '../theme/app_theme.dart';
@@ -60,6 +60,42 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
   bool _saving = false;
   bool _uploading = false;
 
+  /// Vrai dès la première tentative d'enregistrement.
+  ///
+  /// Les erreurs n'apparaissent qu'après : un formulaire qui proteste avant
+  /// qu'on ait tapé quoi que ce soit se fait ignorer, et c'est justement ce
+  /// qu'on cherche à éviter ici.
+  bool _tente = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Repeindre à chaque frappe : une fois l'erreur affichée, elle doit
+    // disparaître dès que la saisie devient correcte, sans attendre un
+    // second appui sur « سجّل ».
+    for (final c in [_nom, _prix]) {
+      c.addListener(_surSaisie);
+    }
+  }
+
+  void _surSaisie() {
+    if (_tente && mounted) setState(() {});
+  }
+
+  /// Ce qui manque dans le nom, ou `null`.
+  String? get _erreurNom =>
+      _nom.text.trim().length < 2 ? 'الاسم لازم على الأقل حرفين' : null;
+
+  /// Ce qui cloche dans le prix, ou `null`.
+  String? get _erreurPrix {
+    final brut = _prix.text.trim();
+    if (brut.isEmpty) return 'الثمن ضروري';
+    final valeur = lireMontant(brut);
+    if (valeur == null) return 'اكتب ثمن بالأرقام';
+    if (valeur <= 0) return 'الثمن لازم يكون أكبر من صفر';
+    return null;
+  }
+
   bool get _creation => widget.product == null;
 
   ProductRepository get _repo => context.read<ProductRepository>();
@@ -71,6 +107,9 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
 
   @override
   void dispose() {
+    for (final c in [_nom, _prix]) {
+      c.removeListener(_surSaisie);
+    }
     for (final c in [
       _nom,
       _nomAr,
@@ -85,12 +124,14 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
   }
 
   Future<void> _enregistrer() async {
+    // Le bouton reste actif même quand le formulaire est incomplet : un bouton
+    // grisé ne dit pas ce qui manque, et c'est précisément le silence qu'on
+    // corrige ici. L'appui révèle l'erreur, sous le champ fautif.
+    setState(() => _tente = true);
+    if (_erreurNom != null || _erreurPrix != null) return;
+
     final nom = _nom.text.trim();
-    final prix = double.tryParse(_prix.text.replaceAll(',', '.'));
-    if (nom.length < 2 || prix == null || prix <= 0) {
-      showAppSnack(context, 'اكتب الاسم والثمن');
-      return;
-    }
+    final prix = lireMontant(_prix.text)!;
 
     setState(() => _saving = true);
     try {
@@ -101,8 +142,8 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
           nameAr: _nomAr.text.trim(),
           description: _description.text.trim(),
           price: prix,
-          stock: int.tryParse(_stockInitial.text.trim()) ?? 0,
-          lowStockThreshold: int.tryParse(_seuil.text.trim()) ?? 0,
+          stock: lireEntier(_stockInitial.text) ?? 0,
+          lowStockThreshold: lireEntier(_seuil.text) ?? 0,
         );
       } else {
         await _repo.update(
@@ -111,7 +152,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
           nameAr: _nomAr.text.trim(),
           description: _description.text.trim(),
           price: prix,
-          lowStockThreshold: int.tryParse(_seuil.text.trim()) ?? 0,
+          lowStockThreshold: lireEntier(_seuil.text) ?? 0,
         );
       }
     } on ApiException catch (e) {
@@ -185,13 +226,18 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
             TextField(
               controller: _nom,
               style: AppTextStyle.dmSans(),
-              decoration: _deco('الاسم (مثلا : Shampoing argan)'),
+              decoration: _deco(
+                'الاسم',
+                hint: 'مثلا : Shampoing argan',
+                requis: true,
+                erreur: _tente ? _erreurNom : null,
+              ),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: _nomAr,
               style: AppTextStyle.dmSans(),
-              decoration: _deco('الاسم بالعربي (اختياري)'),
+              decoration: _deco('الاسم بالعربي', hint: 'اختياري'),
             ),
             const SizedBox(height: 10),
             Row(children: [
@@ -200,11 +246,13 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                   controller: _prix,
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))
-                  ],
+                  inputFormatters: [montantFormatter],
                   style: AppTextStyle.dmSans(),
-                  decoration: _deco('الثمن (DT)'),
+                  decoration: _deco(
+                    'الثمن (DT)',
+                    requis: true,
+                    erreur: _tente ? _erreurPrix : null,
+                  ),
                 ),
               ),
               const SizedBox(width: 10),
@@ -212,7 +260,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                 child: TextField(
                   controller: _seuil,
                   keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  inputFormatters: [entierFormatter],
                   style: AppTextStyle.dmSans(),
                   decoration: _deco('نبّهني كي يوصل لـ'),
                 ),
@@ -223,7 +271,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
               TextField(
                 controller: _stockInitial,
                 keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                inputFormatters: [entierFormatter],
                 style: AppTextStyle.dmSans(),
                 decoration: _deco('الكمية الموجودة توّا'),
               ),
@@ -233,7 +281,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
               controller: _description,
               maxLines: 2,
               style: AppTextStyle.dmSans(),
-              decoration: _deco('وصف قصير (اختياري)'),
+              decoration: _deco('وصف قصير', hint: 'اختياري'),
             ),
             if (!_creation) ...[
               const SizedBox(height: 18),
@@ -372,14 +420,50 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
     );
   }
 
-  InputDecoration _deco(String hint) => InputDecoration(
+  /// Un champ dont on sait encore ce qu'il contient une fois rempli.
+  ///
+  /// Le formulaire n'avait que des `hintText` : l'indice disparaît dès la
+  /// première frappe, et plus rien ne disait si « 140 » était un prix ou un
+  /// seuil de stock. Le libellé reste maintenant affiché au-dessus de la
+  /// valeur, et une étoile marque les champs sans lesquels rien ne part.
+  InputDecoration _deco(
+    String libelle, {
+    String? hint,
+    bool requis = false,
+    String? erreur,
+  }) =>
+      InputDecoration(
+        label: Text.rich(TextSpan(children: [
+          TextSpan(text: libelle),
+          if (requis)
+            TextSpan(
+              text: ' *',
+              style: AppTextStyle.dmSans(size: 13, color: AppColors.gold),
+            ),
+        ])),
+        labelStyle: AppTextStyle.dmSans(size: 13, color: AppColors.sub),
+        floatingLabelBehavior: FloatingLabelBehavior.always,
         hintText: hint,
         hintStyle: AppTextStyle.dmSans(size: 13, color: AppColors.sub),
+        errorText: erreur,
+        errorStyle: AppTextStyle.dmSans(size: 12, color: AppColors.red),
         filled: true,
         fillColor: AppColors.card2,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.red),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.red),
         ),
       );
 }
