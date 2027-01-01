@@ -1053,7 +1053,7 @@ void main() {
         // Un client déjà sur place : l'heure est « maintenant », donc hors
         // horaires affichés une fois sur deux — le backend doit l'accepter.
         startIso: DateTime.now().toUtc().toIso8601String(),
-        clientName: 'زبون طيّاح',
+        clientName: 'Passager',
       );
 
       expect(walkIn.isWalkIn, isTrue);
