@@ -81,20 +81,33 @@ class _LandingScreenState extends State<LandingScreen>
           // Rings
           _buildRings(size),
           // Content
+          // Les `Spacer` centrent joliment tant qu'il reste de la place ;
+          // dès qu'il en manque — téléphone couché, petit écran — ils tombent
+          // à zéro et les boutons sortent par le bas. Mieux vaut faire
+          // défiler que cacher la seule porte d'entrée de l'app.
           SafeArea(
-            child: Column(
-              children: [
-                const Spacer(flex: 2),
-                _buildLogo(),
-                const SizedBox(height: 24),
-                _buildTagline(),
-                const SizedBox(height: 32),
-                _buildStats(),
-                const Spacer(flex: 3),
-                _buildButtons(),
-                _buildGuest(),
-                const SizedBox(height: 16),
-              ],
+            child: LayoutBuilder(
+              builder: (_, contraintes) => SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: contraintes.maxHeight),
+                  child: IntrinsicHeight(
+                    child: Column(
+                      children: [
+                        const Spacer(flex: 2),
+                        _buildLogo(),
+                        const SizedBox(height: 24),
+                        _buildTagline(),
+                        const SizedBox(height: 32),
+                        _buildStats(),
+                        const Spacer(flex: 3),
+                        _buildButtons(),
+                        _buildGuest(),
+                        const SizedBox(height: 16),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         ],
@@ -245,29 +258,34 @@ class _LandingScreenState extends State<LandingScreen>
       {'value': '120+', 'label': 'صالون'},
       {'value': '4.9', 'label': 'تقييم'},
     ];
+    // Deux traits à marges fixes, soit 98 px de séparateurs avant le premier
+    // chiffre : sur un écran de 320 la ligne dépassait d'un demi-pixel.
     return FadeTransition(
       opacity: _statsFade,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: stats.asMap().entries.map((e) {
-          final isLast = e.key == stats.length - 1;
-          return Row(children: [
-            Column(children: [
-              Text(e.value['value']!, style: GoogleFonts.playfairDisplay(
-                fontSize: 22, fontWeight: FontWeight.w700, color: AppColors.gold,
-              )),
-              Text(e.value['label']!, style: GoogleFonts.dmSans(
-                fontSize: 11, color: AppColors.sub,
-              )),
-            ]),
-            if (!isLast)
-              Container(
-                height: 32, width: 1,
-                margin: const EdgeInsets.symmetric(horizontal: 24),
-                color: AppColors.border,
-              ),
-          ]);
-        }).toList(),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: stats.asMap().entries.map((e) {
+            final isLast = e.key == stats.length - 1;
+            return Row(children: [
+              Column(children: [
+                Text(e.value['value']!, style: GoogleFonts.playfairDisplay(
+                  fontSize: 22, fontWeight: FontWeight.w700, color: AppColors.gold,
+                )),
+                Text(e.value['label']!, style: GoogleFonts.dmSans(
+                  fontSize: 11, color: AppColors.sub,
+                )),
+              ]),
+              if (!isLast)
+                Container(
+                  height: 32, width: 1,
+                  margin: const EdgeInsets.symmetric(horizontal: 24),
+                  color: AppColors.border,
+                ),
+            ]);
+          }).toList(),
+        ),
       ),
     );
   }
