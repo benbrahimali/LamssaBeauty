@@ -54,3 +54,63 @@ def _dinars(montant: float) -> str:
     if arrondi == int(arrondi):
         return f"{int(arrondi)} DT"
     return f"{arrondi:.2f} DT".replace(".", ",")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Revendication : qui a le droit d'envoyer
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# Lire la marque, décider, puis l'écrire laisse une fenêtre entre la lecture et
+# l'écriture. Deux envoyeurs qui s'y glissent lisent tous les deux « pas encore
+# annoncé » et envoient tous les deux. Les filtres ci-dessous font de la pose
+# de la marque la condition même de l'envoi : la base n'accorde le droit qu'une
+# fois, parce qu'une fois la marque posée le filtre ne correspond plus.
+
+
+def filtre_annonce_promotion(promotion_id) -> dict:
+    """Ne correspond qu'à une promotion pas encore annoncée.
+
+    En Mongo, `{champ: None}` couvre aussi le document où le champ est absent :
+    les promotions antérieures au champ sont donc bien candidates.
+    """
+    return {"_id": promotion_id, "announced_at": None}
+
+
+def filtre_annonce_nouveaute(
+    salon_id, now: datetime, *, fenetre_h: int = FENETRE_NOUVEAUTES_H
+) -> dict:
+    """Ne correspond qu'à un salon qui a le droit d'annoncer maintenant.
+
+    Même règle que `annonce_nouveaute_due`, dite à la base plutôt qu'en
+    mémoire — et c'est la base qui tranche, parce qu'elle seule voit les
+    requêtes concurrentes. Une marque dans le futur ne correspond pas : en cas
+    de doute, se taire.
+    """
+    limite = now - timedelta(hours=fenetre_h)
+    return {
+        "_id": salon_id,
+        "$or": [
+            {"products_announced_at": None},
+            {"products_announced_at": {"$lte": limite}},
+        ],
+    }
+
+
+def filtre_liberation_nouveaute(salon_id, marque: datetime) -> dict:
+    """Ne correspond qu'au salon portant encore *notre* marque.
+
+    Rendre la marque sans ce garde-fou écraserait celle qu'un autre envoi
+    aurait posée entre-temps, et rouvrirait la porte au doublon.
+    """
+    return {"_id": salon_id, "products_announced_at": marque}
+
+
+def liberer_la_marque(envoyes: int) -> bool:
+    """Faut-il rendre la marque après un échec d'envoi ?
+
+    Seulement si rien n'est parti. Rendre la marque après un envoi partiel
+    ferait re-notifier ceux qui ont déjà reçu l'annonce ; la rendre après zéro
+    envoi ne peut dupliquer personne, et évite qu'une panne réseau fasse
+    perdre l'annonce pour six heures sans que rien ne la rattrape.
+    """
+    return envoyes == 0

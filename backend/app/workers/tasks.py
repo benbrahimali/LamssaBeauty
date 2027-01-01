@@ -216,15 +216,42 @@ async def _article_of(promo):
     return await modele.get(promo.target_id)
 
 
+async def _revendiquer_annonce(promo, now) -> bool:
+    """Pose la marque d'annonce, et dit si c'est nous qui l'avons posée.
+
+    En une seule opération, parce que deux envoyeurs peuvent se présenter en
+    même temps : la tâche de fond lancée par la création d'une promotion, et
+    le passage du cron. Lire puis écrire laisserait chacun croire qu'il est
+    le premier — et le gérant comme ses clients verraient deux annonces.
+
+    Un objet chargé avant le passage de l'autre porte encore `announced_at =
+    None` en mémoire : seule la base sait la vérité, c'est donc elle qui
+    tranche.
+    """
+    from app.models.documents import Promotion
+    from app.services.annonce_service import filtre_annonce_promotion
+
+    avant = await Promotion.get_pymongo_collection().find_one_and_update(
+        filtre_annonce_promotion(promo.id), {"$set": {"announced_at": now}}
+    )
+    if avant is None:
+        return False
+    # Garder l'objet en mémoire d'accord avec la base : l'appelant peut s'en
+    # resservir, et le cron le relit dans la même boucle.
+    promo.announced_at = now
+    return True
+
+
 async def announce_promotion(promo) -> bool:
     """Annonce une promotion précise à ceux qui connaissent le salon.
 
     Extraite de la boucle du cron pour que la création d'une promotion déjà en
     cours puisse l'appeler tout de suite : un gérant qui lance une remise à
     l'instant n'a pas à attendre le prochain passage du cron pour que ses
-    clients l'apprennent. Les deux chemins se partagent la même marque
-    `announced_at`, posée avant l'envoi — l'annonce ne part jamais deux fois,
-    quel que soit celui qui arrive le premier.
+    clients l'apprennent.
+
+    Le droit d'envoyer s'obtient en posant la marque, jamais en la lisant :
+    c'est la base qui n'en accorde qu'un.
 
     Renvoie vrai si une annonce est effectivement partie.
     """
@@ -237,23 +264,22 @@ async def announce_promotion(promo) -> bool:
     )
 
     now = utcnow()
+    # Premier tri, sur ce que l'objet sait déjà : période, annulation, case
+    # « prévenir ». Inutile d'écrire en base pour une promotion de la semaine
+    # prochaine.
     if not announce_due(promo, now):
+        return False
+
+    # Puis la seule question qui ne se décide pas en mémoire.
+    if not await _revendiquer_annonce(promo, now):
         return False
 
     article = await _article_of(promo)
     salon = await Salon.get(promo.salon_id)
     if article is None or salon is None:
-        # L'article a été supprimé depuis : plus rien à annoncer, mais on
-        # marque pour ne pas réexaminer cette promotion à chaque passage.
-        promo.announced_at = now
-        await promo.save()
+        # L'article a été supprimé depuis : plus rien à annoncer. La marque
+        # reste posée, pour ne pas réexaminer cette promotion à chaque passage.
         return False
-
-    # La marque est posée AVANT l'envoi : un échec à mi-parcours laisse
-    # quelques clients non prévenus, ce qui vaut mieux que de tout
-    # réexpédier aux autres au passage suivant.
-    promo.announced_at = now
-    await promo.save()
 
     titre, corps = promo_headline(
         article.name,
