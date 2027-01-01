@@ -390,6 +390,17 @@ class Product(Document):
             # pour rattraper les annonces non parties : sans cet index il
             # relirait toute la collection à chaque passage.
             IndexModel([("created_at", pymongo.DESCENDING)]),
+            # La vitrine publique interroge les rayons de plusieurs salons à
+            # la fois, triés du plus récent au plus ancien. `stock` n'y est
+            # pas : il change à chaque vente, et l'index coûterait plus en
+            # écriture qu'il ne rapporterait en lecture.
+            IndexModel(
+                [
+                    ("salon_id", pymongo.ASCENDING),
+                    ("active", pymongo.ASCENDING),
+                    ("created_at", pymongo.DESCENDING),
+                ]
+            ),
         ]
 
 

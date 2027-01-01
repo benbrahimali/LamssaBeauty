@@ -178,3 +178,81 @@ class StockMovement {
         createdAt: json['created_at']?.toString() ?? '',
       );
 }
+
+/// Un produit en vente, tel que la vitrine publique le rend (§3.9).
+///
+/// Le produit seul ne suffit pas : à l'accueil, un client ne sait pas encore
+/// de quel salon il s'agit. On lui rend donc l'article **et** sa provenance,
+/// parce que c'est souvent le produit qui fait découvrir le salon, pas
+/// l'inverse.
+///
+/// Jumeau volontaire de [LivePromotion] : même forme venue du serveur, même
+/// forme ici. Deux parsings différents pour deux sections voisines finiraient
+/// par afficher deux choses différentes.
+class LiveProduct {
+  const LiveProduct({
+    required this.product,
+    required this.salonId,
+    required this.salonName,
+    this.salonCity = '',
+    this.salonPhoto,
+    this.salonRating = 0,
+  });
+
+  final Product product;
+  final String salonId;
+  final String salonName;
+  final String salonCity;
+  final String? salonPhoto;
+  final double salonRating;
+
+  /// Le nom arabe s'il existe, sinon celui que le gérant a saisi.
+  String get nom =>
+      product.nameAr.trim().isNotEmpty ? product.nameAr.trim() : product.name;
+
+  /// La photo à montrer : celle du produit, sinon celle du salon.
+  ///
+  /// Un produit sans photo vaut mieux illustré par la vitrine du salon que
+  /// par un carré vide.
+  String? get photo =>
+      product.photos.isNotEmpty ? product.photos.first : salonPhoto;
+
+  factory LiveProduct.fromJson(Map<String, dynamic> json) {
+    final salon = Map<String, dynamic>.from((json['salon'] as Map?) ?? const {});
+    return LiveProduct(
+      product: Product.fromJson(json),
+      salonId: json['salon_id']?.toString() ?? salon['id']?.toString() ?? '',
+      salonName: salon['name']?.toString() ?? '',
+      salonCity: salon['city']?.toString() ?? '',
+      salonPhoto: _texteOuNull(salon['photo']),
+      salonRating: (salon['rating_avg'] as num?)?.toDouble() ?? 0,
+    );
+  }
+
+  static String? _texteOuNull(Object? valeur) {
+    final texte = valeur?.toString() ?? '';
+    return texte.isEmpty ? null : texte;
+  }
+}
+
+/// Une page de vitrine : les articles, et de quoi demander la suite.
+///
+/// `nextCursor` nul signifie « il n'y a plus rien », pas « recommence » : un
+/// client qui repartirait de zéro boucherait indéfiniment.
+class PageProduits {
+  const PageProduits({required this.items, this.nextCursor});
+
+  final List<LiveProduct> items;
+  final String? nextCursor;
+
+  bool get aUneSuite => nextCursor != null;
+
+  factory PageProduits.fromJson(Map<String, dynamic> json) => PageProduits(
+        items: ((json['items'] as List?) ?? const [])
+            .map((e) => LiveProduct.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+        nextCursor: (json['next_cursor']?.toString().isEmpty ?? true)
+            ? null
+            : json['next_cursor'].toString(),
+      );
+}
