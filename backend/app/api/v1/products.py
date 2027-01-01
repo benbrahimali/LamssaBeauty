@@ -20,7 +20,7 @@ from fastapi import (
 
 from app.core.deps import can_see_salon, get_salon
 from app.core.security import current_user, optional_user, require_role
-from app.core.timeutils import to_local, tronque_ms, utcnow
+from app.core.timeutils import to_local, utcnow
 from app.models.documents import (
     CashClosure,
     Product,
@@ -33,13 +33,7 @@ from app.models.documents import (
 from app.models.enums import NotificationType, PromotionTarget, Role, StockReason
 from app.schemas.product import ProductCreate, ProductUpdate, SaleCreate, StockAdjust
 from app.services import cloudinary_service
-from app.services.annonce_service import (
-    annonce_nouveaute_due,
-    filtre_annonce_nouveaute,
-    filtre_liberation_nouveaute,
-    liberer_la_marque,
-    nouveaute_headline,
-)
+from app.services.annonce_service import annonce_nouveaute_due
 from app.services.catalog_stats import sale_discount
 from app.services.notification_service import notify
 from app.services.promotion_service import (
@@ -270,85 +264,11 @@ async def create_product(
     # avant parce qu'un processus arrêté entre la réponse et la tâche — Render
     # gratuit s'endort — laisserait une marque posée sans que rien ne parte.
     if annonce_nouveaute_due(salon.products_announced_at, utcnow()):
-        background.add_task(_annoncer_nouveaute, salon.id, salon.name, product)
+        from app.workers.tasks import annoncer_nouveaute
+
+        background.add_task(annoncer_nouveaute, salon.id, salon.name, product)
 
     return product_card(product)
-
-
-async def _revendiquer_nouveaute(salon_id, now) -> tuple[bool, object]:
-    """Pose la marque d'annonce du salon, et dit si c'est nous qui l'avons posée.
-
-    En une seule opération : deux produits ajoutés coup sur coup donnent deux
-    tâches de fond qui liraient toutes les deux « pas encore annoncé ». La
-    base n'accorde le droit qu'une fois, parce qu'une fois la marque posée le
-    filtre ne correspond plus.
-
-    Renvoie aussi la marque précédente, pour pouvoir la rendre si rien ne part.
-    """
-    avant = await Salon.get_pymongo_collection().find_one_and_update(
-        filtre_annonce_nouveaute(salon_id, now),
-        {"$set": {"products_announced_at": now}},
-    )
-    if avant is None:
-        return False, None
-    return True, avant.get("products_announced_at")
-
-
-async def _rendre_la_marque(salon_id, notre_marque, precedente) -> None:
-    """Remet la marque d'avant, pour qu'un prochain produit puisse réessayer.
-
-    Le filtre ne vise que *notre* marque : si un autre envoi a revendiqué
-    entre-temps, on ne touche pas à la sienne.
-    """
-    await Salon.get_pymongo_collection().update_one(
-        filtre_liberation_nouveaute(salon_id, notre_marque),
-        {"$set": {"products_announced_at": precedente}},
-    )
-
-
-async def _annoncer_nouveaute(salon_id, salon_name: str, product: Product) -> None:
-    """Prévient ceux qui connaissent le salon qu'il a du nouveau.
-
-    Même audience que les promotions : ceux qui y sont déjà venus et n'ont pas
-    coupé les annonces. Prévenir toute la plateforme ferait de l'app un canal
-    publicitaire.
-
-    Aucun cron ne rattrape les nouveautés — contrairement aux promotions. Si
-    rien n'est parti, la marque est donc rendue : sans cela une coupure
-    réseau ferait perdre l'annonce pour six heures en silence. Si l'envoi
-    s'est interrompu en route, elle reste posée : re-notifier ceux qui ont
-    déjà reçu coûte plus cher que de laisser les derniers sans nouvelle.
-    """
-    from app.services.promotion_service import promo_audience
-
-    # Tronquée à la milliseconde, la forme sous laquelle Mongo la rendra :
-    # la marque qu'on garde pour la libération vaut alors exactement celle
-    # qui est en base, et toute relecture peut la comparer sans surprise.
-    now = tronque_ms(utcnow())
-    revendique, precedente = await _revendiquer_nouveaute(salon_id, now)
-    if not revendique:
-        return
-
-    envoyes = 0
-    try:
-        titre, corps = nouveaute_headline(
-            product.name, salon=salon_name, prix=product.price
-        )
-        for client_id in await promo_audience(salon_id):
-            await notify(
-                client_id,
-                NotificationType.NEW_PRODUCT,
-                titre,
-                corps,
-                {"salon_id": str(salon_id), "product_id": str(product.id)},
-            )
-            envoyes += 1
-    except Exception:  # noqa: BLE001 — l'annonce n'est pas le sujet de la requête
-        log.exception(
-            "Annonce du produit %s échouée après %d envoi(s)", product.id, envoyes
-        )
-        if liberer_la_marque(envoyes):
-            await _rendre_la_marque(salon_id, now, precedente)
 
 
 @router.patch("/{product_id}", summary="Modifier un produit")

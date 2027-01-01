@@ -386,6 +386,10 @@ class Product(Document):
         name = "products"
         indexes = [
             IndexModel([("salon_id", pymongo.ASCENDING), ("active", pymongo.ASCENDING)]),
+            # Le cron balaie les produits créés dans les deux dernières heures
+            # pour rattraper les annonces non parties : sans cet index il
+            # relirait toute la collection à chaque passage.
+            IndexModel([("created_at", pymongo.DESCENDING)]),
         ]
 
 

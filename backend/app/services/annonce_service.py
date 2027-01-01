@@ -18,6 +18,22 @@ from datetime import datetime, timedelta
 #: soir, assez long pour qu'un réassort complet ne parte qu'en une fois.
 FENETRE_NOUVEAUTES_H = 6
 
+#: Jusqu'où le cron remonte pour rattraper une annonce qui n'est pas partie.
+#:
+#: Borne la requête, borne la fraîcheur, et surtout : au premier déploiement,
+#: empêche d'annoncer tout l'arrière-catalogue des salons existants comme s'il
+#: venait d'arriver. Une nouveauté annoncée deux heures tard reste crédible.
+HORIZON_RATTRAPAGE_H = 2
+
+#: Le cron ignore ce qui vient d'être créé : la tâche de fond lancée par la
+#: route a sa chance d'abord, et ne doit pas être doublée en plein vol.
+GRACE_RATTRAPAGE_MIN = 2
+
+#: Au-delà, le reste attend le passage suivant. Le cron est appelé par un
+#: service externe qui coupe la requête au bout de quelques dizaines de
+#: secondes : mieux vaut rattraper vingt salons à chaque fois que zéro.
+MAX_SALONS_PAR_PASSAGE = 20
+
 
 def annonce_nouveaute_due(
     dernier_envoi: datetime | None,
@@ -114,3 +130,27 @@ def liberer_la_marque(envoyes: int) -> bool:
     perdre l'annonce pour six heures sans que rien ne la rattrape.
     """
     return envoyes == 0
+
+
+def filtre_nouveautes_en_attente(
+    now: datetime,
+    *,
+    horizon_h: int = HORIZON_RATTRAPAGE_H,
+    grace_min: int = GRACE_RATTRAPAGE_MIN,
+) -> dict:
+    """Les produits dont l'annonce mérite d'être rattrapée.
+
+    La collection des produits sert d'elle-même de liste d'attente : un
+    produit créé récemment dont le salon n'a pas été marqué est, par
+    construction, un produit dont l'annonce n'est pas partie. Pas de seconde
+    collection à tenir, donc rien qui puisse diverger.
+
+    Le tri final n'est pas ici : c'est la revendication qui dit si le salon a
+    le droit d'annoncer. Ce filtre ne fait que borner la question.
+    """
+    return {
+        "created_at": {
+            "$gte": now - timedelta(hours=horizon_h),
+            "$lte": now - timedelta(minutes=grace_min),
+        }
+    }

@@ -12,7 +12,11 @@ from datetime import datetime, timedelta, timezone
 
 from app.services.annonce_service import (
     FENETRE_NOUVEAUTES_H,
+    GRACE_RATTRAPAGE_MIN,
+    HORIZON_RATTRAPAGE_H,
+    MAX_SALONS_PAR_PASSAGE,
     annonce_nouveaute_due,
+    filtre_nouveautes_en_attente,
     nouveaute_headline,
 )
 
@@ -94,3 +98,64 @@ class TestCeQueLeClientLit:
         titre, corps = nouveaute_headline("Baume", salon="X", prix=1)
         assert titre.strip()
         assert corps.strip()
+
+
+class TestFenetreDeRattrapage:
+    """Ce que le cron va chercher pour rattraper une annonce non partie.
+
+    Une tâche de fond ne survit pas à l'arrêt du processus. Le filet est la
+    collection des produits elle-même : un produit créé récemment dont le
+    salon ne porte pas de marque est, par construction, un produit dont
+    l'annonce n'est pas partie.
+    """
+
+    def borne(self, cle: str, **kw) -> datetime:
+        return filtre_nouveautes_en_attente(MAINTENANT, **kw)["created_at"][cle]
+
+    def test_le_cron_ne_remonte_pas_au_dela_de_l_horizon(self):
+        """Au premier déploiement, sans cette borne, tout l'arrière-catalogue
+        des salons existants serait annoncé comme s'il venait d'arriver."""
+        assert self.borne("$gte") == MAINTENANT - timedelta(
+            hours=HORIZON_RATTRAPAGE_H
+        )
+
+    def test_le_cron_laisse_sa_chance_a_la_tache_de_fond(self):
+        """Sans ce délai de grâce, le cron doublerait une tâche en plein vol —
+        elle n'a pas encore posé sa marque."""
+        assert self.borne("$lte") == MAINTENANT - timedelta(
+            minutes=GRACE_RATTRAPAGE_MIN
+        )
+
+    def test_un_produit_tout_juste_cree_est_hors_fenetre(self):
+        filtre = filtre_nouveautes_en_attente(MAINTENANT)["created_at"]
+        a_l_instant = MAINTENANT - timedelta(seconds=10)
+        assert not (filtre["$gte"] <= a_l_instant <= filtre["$lte"])
+
+    def test_un_produit_d_il_y_a_dix_minutes_est_dans_la_fenetre(self):
+        filtre = filtre_nouveautes_en_attente(MAINTENANT)["created_at"]
+        candidat = MAINTENANT - timedelta(minutes=10)
+        assert filtre["$gte"] <= candidat <= filtre["$lte"]
+
+    def test_un_produit_d_hier_est_hors_fenetre(self):
+        """Annoncer « جديد » pour un produit de la veille ferait mentir le mot."""
+        filtre = filtre_nouveautes_en_attente(MAINTENANT)["created_at"]
+        vieux = MAINTENANT - timedelta(days=1)
+        assert not (filtre["$gte"] <= vieux <= filtre["$lte"])
+
+    def test_la_fenetre_se_regle(self):
+        assert self.borne("$gte", horizon_h=6) == MAINTENANT - timedelta(hours=6)
+        assert self.borne("$lte", grace_min=10) == MAINTENANT - timedelta(minutes=10)
+
+    def test_l_horizon_depasse_largement_l_intervalle_du_cron(self):
+        """Le cron passe toutes les cinq minutes : un horizon plus court que
+        quelques passages perdrait ce qu'une panne brève a fait rater."""
+        assert HORIZON_RATTRAPAGE_H * 60 >= 60
+
+    def test_la_grace_est_plus_courte_que_l_horizon(self):
+        """Sinon la fenêtre serait vide et le filet ne rattraperait rien."""
+        assert GRACE_RATTRAPAGE_MIN < HORIZON_RATTRAPAGE_H * 60
+
+    def test_le_nombre_de_salons_par_passage_est_borne(self):
+        """Le cron est appelé par un service externe qui coupe au bout de
+        quelques dizaines de secondes : mieux vaut vingt salons que zéro."""
+        assert 0 < MAX_SALONS_PAR_PASSAGE <= 100

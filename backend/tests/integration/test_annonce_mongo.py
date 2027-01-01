@@ -19,9 +19,12 @@ import pytest
 from app.core.timeutils import tronque_ms
 from app.services.annonce_service import (
     FENETRE_NOUVEAUTES_H,
+    GRACE_RATTRAPAGE_MIN,
+    HORIZON_RATTRAPAGE_H,
     filtre_annonce_nouveaute,
     filtre_annonce_promotion,
     filtre_liberation_nouveaute,
+    filtre_nouveautes_en_attente,
 )
 
 pytestmark = pytest.mark.integration
@@ -290,3 +293,93 @@ class TestGardeFou:
 
         assert uri_mongo_locale("mongodb://localhost:27017") is True
         assert uri_mongo_locale("mongodb://127.0.0.1:27017") is True
+
+
+class TestFiletDuCron:
+    """Le rattrapage, joué contre un vrai serveur.
+
+    Une tâche de fond ne survit pas à l'arrêt du processus : un déploiement,
+    un manque de mémoire, une instance gratuite qui s'endort, et l'annonce
+    disparaît sans laisser de trace. Le cron repose la question toutes les
+    cinq minutes, en cherchant dans la collection des produits — qui lui sert
+    de liste d'attente sans en être une.
+    """
+
+    async def produits_de(self, base, *ages_minutes):
+        """Insère un produit par âge donné, et rend la collection."""
+        produits = base["products"]
+        now = maintenant()
+        await produits.insert_many(
+            [
+                {
+                    "_id": f"p{i}",
+                    "salon_id": "s1",
+                    "name": f"Produit {i}",
+                    "created_at": now - timedelta(minutes=age),
+                }
+                for i, age in enumerate(ages_minutes)
+            ]
+        )
+        return produits, now
+
+    async def test_un_produit_oublie_est_retrouve(self, base):
+        """Le cas qui motive le filet : la tâche de fond n'est jamais passée."""
+        produits, now = await self.produits_de(base, 10)
+
+        trouves = await produits.find(filtre_nouveautes_en_attente(now)).to_list(None)
+        assert [d["_id"] for d in trouves] == ["p0"]
+
+    async def test_un_produit_tout_juste_cree_est_laisse_a_la_tache_de_fond(
+        self, base
+    ):
+        """Le doubler en plein vol enverrait deux annonces."""
+        produits, now = await self.produits_de(base, 0)
+
+        trouves = await produits.find(filtre_nouveautes_en_attente(now)).to_list(None)
+        assert trouves == []
+
+    async def test_un_produit_trop_ancien_n_est_plus_une_nouveaute(self, base):
+        produits, now = await self.produits_de(
+            base, HORIZON_RATTRAPAGE_H * 60 + 30
+        )
+
+        trouves = await produits.find(filtre_nouveautes_en_attente(now)).to_list(None)
+        assert trouves == []
+
+    async def test_les_deux_bornes_ensemble(self, base):
+        """Trop récent, bon, trop vieux — un seul doit sortir."""
+        produits, now = await self.produits_de(
+            base,
+            GRACE_RATTRAPAGE_MIN - 1,
+            30,
+            HORIZON_RATTRAPAGE_H * 60 + 1,
+        )
+
+        trouves = await produits.find(filtre_nouveautes_en_attente(now)).to_list(None)
+        assert [d["_id"] for d in trouves] == ["p1"]
+
+    async def test_le_filet_ne_double_pas_ce_qui_est_deja_annonce(self, base, salons):
+        """Le cron trouve bien le produit, mais la revendication lui refuse le
+        droit d'envoyer : c'est elle qui porte la fenêtre anti-spam, et elle
+        seule décide."""
+        produits, now = await self.produits_de(base, 10)
+        await salons.insert_one({"_id": "s1", "products_announced_at": now})
+
+        trouves = await produits.find(filtre_nouveautes_en_attente(now)).to_list(None)
+        assert trouves, "le produit doit bien être candidat"
+        assert await revendiquer(salons, "s1", now) is False
+
+    async def test_apres_une_tache_perdue_le_filet_reprend_la_main(
+        self, base, salons
+    ):
+        """Le scénario complet : le salon n'a jamais été marqué, le produit est
+        dans la fenêtre, le cron revendique et envoie."""
+        produits, now = await self.produits_de(base, 10)
+        await salons.insert_one({"_id": "s1", "name": "Rania Beauty"})
+
+        trouves = await produits.find(filtre_nouveautes_en_attente(now)).to_list(None)
+        assert trouves
+        assert await revendiquer(salons, "s1", now) is True
+
+        # Et le passage suivant, cinq minutes plus tard, ne redouble pas.
+        assert await revendiquer(salons, "s1", now + timedelta(minutes=5)) is False

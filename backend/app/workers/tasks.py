@@ -331,6 +331,145 @@ async def _announce_promotions() -> int:
     return annoncees
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Nouveautés du rayon (§3.9)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# Vit ici et non dans la route, parce que deux chemins l'appellent : la tâche
+# de fond lancée par l'ajout d'un produit, et le rattrapage du cron. Une
+# seconde implémentation finirait par diverger de la première, et c'est
+# justement sur l'anti-doublon qu'il ne faut pas diverger.
+
+
+async def _revendiquer_nouveaute(salon_id, now) -> tuple[bool, object]:
+    """Pose la marque d'annonce du salon, et dit si c'est nous qui l'avons posée.
+
+    En une seule opération : deux produits ajoutés coup sur coup donnent deux
+    tâches de fond qui liraient toutes les deux « pas encore annoncé ». La
+    base n'accorde le droit qu'une fois, parce qu'une fois la marque posée le
+    filtre ne correspond plus.
+
+    Renvoie aussi la marque précédente, pour pouvoir la rendre si rien ne part.
+    """
+    from app.models.documents import Salon
+    from app.services.annonce_service import filtre_annonce_nouveaute
+
+    avant = await Salon.get_pymongo_collection().find_one_and_update(
+        filtre_annonce_nouveaute(salon_id, now),
+        {"$set": {"products_announced_at": now}},
+    )
+    if avant is None:
+        return False, None
+    return True, avant.get("products_announced_at")
+
+
+async def _rendre_la_marque(salon_id, notre_marque, precedente) -> None:
+    """Remet la marque d'avant, pour qu'un prochain passage puisse réessayer.
+
+    Le filtre ne vise que *notre* marque : si un autre envoi a revendiqué
+    entre-temps, on ne touche pas à la sienne.
+    """
+    from app.models.documents import Salon
+    from app.services.annonce_service import filtre_liberation_nouveaute
+
+    await Salon.get_pymongo_collection().update_one(
+        filtre_liberation_nouveaute(salon_id, notre_marque),
+        {"$set": {"products_announced_at": precedente}},
+    )
+
+
+async def annoncer_nouveaute(salon_id, salon_name: str, product) -> bool:
+    """Prévient ceux qui connaissent le salon qu'il a du nouveau.
+
+    Même audience que les promotions : ceux qui y sont déjà venus et n'ont pas
+    coupé les annonces. Prévenir toute la plateforme ferait de l'app un canal
+    publicitaire.
+
+    Si rien n'est parti, la marque est rendue — le rattrapage du cron pourra
+    réessayer. Si l'envoi s'est interrompu en route, elle reste posée :
+    re-notifier ceux qui ont déjà reçu coûte plus cher que de laisser les
+    derniers sans nouvelle.
+
+    Renvoie vrai si une annonce est effectivement partie.
+    """
+    from app.services.annonce_service import liberer_la_marque, nouveaute_headline
+    from app.services.promotion_service import promo_audience
+
+    # Tronquée à la milliseconde, la forme sous laquelle Mongo la rendra : la
+    # marque qu'on garde pour la libération vaut alors exactement celle qui
+    # est en base, et toute relecture peut la comparer sans surprise.
+    now = tronque_ms(utcnow())
+    revendique, precedente = await _revendiquer_nouveaute(salon_id, now)
+    if not revendique:
+        return False
+
+    envoyes = 0
+    try:
+        titre, corps = nouveaute_headline(
+            product.name, salon=salon_name, prix=product.price
+        )
+        for client_id in await promo_audience(salon_id):
+            await notify(
+                client_id,
+                NotificationType.NEW_PRODUCT,
+                titre,
+                corps,
+                {"salon_id": str(salon_id), "product_id": str(product.id)},
+            )
+            envoyes += 1
+    except Exception:  # noqa: BLE001 — l'annonce n'est pas le sujet de l'appelant
+        log.exception(
+            "Annonce du produit %s échouée après %d envoi(s)", product.id, envoyes
+        )
+        if liberer_la_marque(envoyes):
+            await _rendre_la_marque(salon_id, now, precedente)
+        return False
+    return True
+
+
+async def _announce_new_products() -> int:
+    """Rattrape les annonces de nouveautés qui ne sont pas parties.
+
+    Une tâche de fond ne survit pas à l'arrêt du processus : un déploiement,
+    un manque de mémoire, une instance gratuite qui s'endort, et l'annonce
+    disparaît sans laisser de trace. Le filet est le même que pour les
+    promotions — un passage régulier qui repose la question.
+
+    La liste d'attente, c'est la collection des produits elle-même : un
+    produit créé récemment dont le salon ne porte pas de marque est, par
+    construction, un produit dont l'annonce n'est pas partie. Le droit
+    d'envoyer reste la revendication, qui porte déjà la fenêtre anti-spam —
+    ce passage ne peut donc pas doubler ce qui est déjà annoncé.
+    """
+    from app.models.documents import Product, Salon
+    from app.services.annonce_service import (
+        MAX_SALONS_PAR_PASSAGE,
+        filtre_nouveautes_en_attente,
+    )
+
+    now = tronque_ms(utcnow())
+    recents = (
+        await Product.find(filtre_nouveautes_en_attente(now))
+        .sort("-created_at")
+        .to_list()
+    )
+
+    # Un seul produit par salon : le plus récent, c'est celui qu'on nomme.
+    # Annoncer chaque produit séparément reviendrait à enlever la fenêtre.
+    par_salon: dict = {}
+    for produit in recents:
+        par_salon.setdefault(produit.salon_id, produit)
+
+    annonces = 0
+    for salon_id, produit in list(par_salon.items())[:MAX_SALONS_PAR_PASSAGE]:
+        salon = await Salon.get(salon_id)
+        if salon is None:
+            continue
+        if await annoncer_nouveaute(salon_id, salon.name, produit):
+            annonces += 1
+    return annonces
+
+
 async def _close_promotions() -> int:
     """Prévient le gérant que sa promotion est arrivée à son terme.
 

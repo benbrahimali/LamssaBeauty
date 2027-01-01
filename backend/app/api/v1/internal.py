@@ -20,6 +20,7 @@ from app.core.config import settings
 from app.core.db import redis
 from app.core.timeutils import to_local, utcnow
 from app.workers.tasks import (
+    _announce_new_products,
     _announce_promotions,
     _close_promotions,
     _closure_reminder,
@@ -78,6 +79,9 @@ async def run_cron(x_cron_secret: str | None = Header(default=None)):
             # expirerait sur un salon à plusieurs centaines de clients.
             "promotions_announced": await _announce_promotions(),
             "promotions_ended": await _close_promotions(),
+            # Filet des nouveautés : une tâche de fond ne survit pas à
+            # l'arrêt du processus, ce passage repose la question.
+            "new_products_announced": await _announce_new_products(),
             "closure_reminders": None,
         }
         local = to_local(utcnow())

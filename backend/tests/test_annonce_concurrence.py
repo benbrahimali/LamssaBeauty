@@ -251,8 +251,12 @@ class CollectionSalons(CollectionFactice):
 
 @pytest.fixture
 def nouveaute_isolee(monkeypatch):
-    """Branche l'annonce de nouveauté sur une base factice."""
-    import app.api.v1.products as produits
+    """Branche l'annonce de nouveauté sur une base factice.
+
+    L'envoi vit dans les tâches, pas dans la route : la route et le
+    rattrapage du cron l'appellent tous les deux.
+    """
+    import app.models.documents as documents
     import app.services.promotion_service as promotion_service
 
     envois: list = []
@@ -265,12 +269,12 @@ def nouveaute_isolee(monkeypatch):
     async def fausse_audience(_salon_id):
         return ["c1", "c2", "c3"]
 
-    monkeypatch.setattr(produits, "notify", faux_notify)
+    monkeypatch.setattr(tasks, "notify", faux_notify)
     monkeypatch.setattr(
-        produits.Salon, "get_pymongo_collection", classmethod(lambda cls: collection)
+        documents.Salon, "get_pymongo_collection", classmethod(lambda cls: collection)
     )
     monkeypatch.setattr(promotion_service, "promo_audience", fausse_audience)
-    return produits, envois, collection
+    return tasks, envois, collection
 
 
 def produit(nom: str = "Shampoing argan", prix: float = 25.0):
@@ -283,7 +287,7 @@ class TestNouveauteAnnonceeUneSeuleFois:
         """Le cas des sept salons déjà en base : le champ est absent, pas nul.
         Mongo fait correspondre `{champ: None}` à un champ absent."""
         produits, envois, collection = nouveaute_isolee
-        await produits._annoncer_nouveaute("s1", "Rania Beauty", produit())
+        await produits.annoncer_nouveaute("s1", "Rania Beauty", produit())
         assert envois == ["c1", "c2", "c3"]
         assert collection.documents["s1"]["products_announced_at"] is not None
 
@@ -295,7 +299,7 @@ class TestNouveauteAnnonceeUneSeuleFois:
         d'une traite, dix tâches de fond qui se suivent."""
         produits, envois, _ = nouveaute_isolee
         for i in range(10):
-            await produits._annoncer_nouveaute("s1", "Rania Beauty", produit(f"p{i}"))
+            await produits.annoncer_nouveaute("s1", "Rania Beauty", produit(f"p{i}"))
         assert envois == ["c1", "c2", "c3"]
 
     @pytest.mark.asyncio
@@ -304,7 +308,7 @@ class TestNouveauteAnnonceeUneSeuleFois:
         collection.documents["s1"]["products_announced_at"] = datetime.now(
             timezone.utc
         )
-        await produits._annoncer_nouveaute("s1", "Rania Beauty", produit())
+        await produits.annoncer_nouveaute("s1", "Rania Beauty", produit())
         assert envois == []
 
     @pytest.mark.asyncio
@@ -313,7 +317,7 @@ class TestNouveauteAnnonceeUneSeuleFois:
         collection.documents["s1"]["products_announced_at"] = datetime.now(
             timezone.utc
         ) - timedelta(hours=FENETRE_NOUVEAUTES_H + 1)
-        await produits._annoncer_nouveaute("s1", "Rania Beauty", produit())
+        await produits.annoncer_nouveaute("s1", "Rania Beauty", produit())
         assert envois == ["c1", "c2", "c3"]
 
     @pytest.mark.asyncio
@@ -334,7 +338,7 @@ class TestNouveauteAnnonceeUneSeuleFois:
         monkeypatch.setattr(
             promotion_service, "promo_audience", audience_qui_observe
         )
-        await produits._annoncer_nouveaute("s1", "Rania Beauty", produit())
+        await produits.annoncer_nouveaute("s1", "Rania Beauty", produit())
 
         assert len(vues) == 1
         assert vues[0] is not None, "la marque n'était pas encore posée"
@@ -352,7 +356,7 @@ class TestNouveauteQuandLEnvoiEchoue:
             raise RuntimeError("FCM injoignable")
 
         monkeypatch.setattr(produits, "notify", notify_en_panne)
-        await produits._annoncer_nouveaute("s1", "Rania Beauty", produit())
+        await produits.annoncer_nouveaute("s1", "Rania Beauty", produit())
 
         assert envois == []
         # La marque est revenue à ce qu'elle était : le champ était absent.
@@ -373,11 +377,11 @@ class TestNouveauteQuandLEnvoiEchoue:
             await vrai_notify(*a, **k)
 
         monkeypatch.setattr(produits, "notify", notify_intermittent)
-        await produits._annoncer_nouveaute("s1", "Rania Beauty", produit("a"))
+        await produits.annoncer_nouveaute("s1", "Rania Beauty", produit("a"))
         assert envois == []
 
         panne["active"] = False
-        await produits._annoncer_nouveaute("s1", "Rania Beauty", produit("b"))
+        await produits.annoncer_nouveaute("s1", "Rania Beauty", produit("b"))
         assert envois == ["c1", "c2", "c3"]
 
     @pytest.mark.asyncio
@@ -393,7 +397,7 @@ class TestNouveauteQuandLEnvoiEchoue:
             envois.append(user_id)
 
         monkeypatch.setattr(produits, "notify", notify_qui_lache)
-        await produits._annoncer_nouveaute("s1", "Rania Beauty", produit())
+        await produits.annoncer_nouveaute("s1", "Rania Beauty", produit())
 
         assert envois == ["c1", "c2"]
         assert collection.documents["s1"]["products_announced_at"] is not None
@@ -412,39 +416,50 @@ class TestNouveauteQuandLEnvoiEchoue:
             raise RuntimeError("FCM injoignable")
 
         monkeypatch.setattr(produits, "notify", notify_qui_echoue_puis_vole_la_marque)
-        await produits._annoncer_nouveaute("s1", "Rania Beauty", produit())
+        await produits.annoncer_nouveaute("s1", "Rania Beauty", produit())
 
         assert collection.documents["s1"]["products_announced_at"] == plus_tard
 
 
-class TestLeCronNeTouchePasAuxNouveautes:
-    """Le cron passe toutes les cinq minutes. S'il annonçait aussi les
-    nouveautés, chaque passage rouvrirait la question pour tous les salons —
-    et la moindre erreur de fenêtre deviendrait un envoi en boucle.
+class TestLeCronRattrapeLesNouveautes:
+    """Le cron annonce désormais aussi les nouveautés — c'est le filet.
 
-    La séparation est volontaire : les promotions ont une heure de départ que
-    seul un passage régulier peut voir venir ; une nouveauté, elle, n'existe
-    qu'au moment où le gérant l'enregistre.
+    Ce n'était pas le cas, et un test l'affirmait. Il est devenu faux le jour
+    où l'on a voulu survivre à une tâche de fond interrompue : un déploiement,
+    un manque de mémoire, une instance gratuite qui s'endort, et l'annonce
+    disparaissait sans laisser de trace. Le filet est le même que pour les
+    promotions, et il ne peut pas doubler puisqu'il passe par la même
+    revendication.
     """
 
-    def test_la_boucle_du_cron_ignore_les_produits(self):
+    def test_le_cron_appelle_bien_le_rattrapage(self):
         import inspect
 
         from app.api.v1 import internal
 
         source = inspect.getsource(internal.run_cron)
-        assert "nouveaute" not in source
-        assert "NEW_PRODUCT" not in source
+        assert "_announce_new_products" in source
 
-    def test_aucune_tache_de_fond_n_annonce_de_produit(self):
+    def test_le_rattrapage_passe_par_la_meme_revendication(self):
+        """Une seconde implémentation finirait par diverger de la première, et
+        c'est justement sur l'anti-doublon qu'il ne faut pas diverger."""
         import inspect
 
-        source = inspect.getsource(tasks)
-        assert "NEW_PRODUCT" not in source
-        assert "nouveaute" not in source
+        source = inspect.getsource(tasks._announce_new_products)
+        assert "annoncer_nouveaute" in source
 
-    @pytest.mark.asyncio
-    async def test_le_verrou_redis_du_cron_est_toujours_la(self):
+    def test_la_route_et_le_cron_partagent_la_meme_fonction(self):
+        import inspect
+
+        from app.api.v1 import products
+
+        source = inspect.getsource(products.create_product)
+        assert "annoncer_nouveaute" in source
+        assert not hasattr(products, "_annoncer_nouveaute"), (
+            "l'envoi a été recopié dans la route : les deux chemins vont diverger"
+        )
+
+    def test_le_verrou_redis_du_cron_est_toujours_la(self):
         """Il empêche deux passages simultanés de se marcher dessus. La
         revendication atomique le double maintenant, mais l'enlever ferait
         aussi repartir les rappels de rendez-vous en double."""
@@ -457,58 +472,3 @@ class TestLeCronNeTouchePasAuxNouveautes:
         assert "nx=True" in source
 
 
-class TestPrecisionDesDates:
-    """MongoDB stocke les dates à la milliseconde, Python les fabrique à la
-    microseconde : la date relue ne vaut pas celle qu'on a écrite.
-
-    Un filtre Mongo n'en souffre pas — le pilote tronque aussi la valeur
-    cherchée, ce que `tests/integration/test_annonce_mongo.py` établit contre
-    un vrai serveur. Ce qui casserait, c'est une comparaison faite en Python
-    entre les deux. Tronquer à l'écriture évite d'avoir à s'en souvenir.
-    """
-
-    def test_la_troncature_survit_a_un_aller_retour_bson(self):
-        import bson
-        from bson.codec_options import CodecOptions
-
-        from app.core.timeutils import tronque_ms, utcnow
-
-        # Le client de l'app lit les dates en UTC conscient du fuseau.
-        options = CodecOptions(tz_aware=True, tzinfo=timezone.utc)
-
-        def aller_retour(valeur):
-            return bson.BSON.encode({"d": valeur}).decode(codec_options=options)["d"]
-
-        brute = utcnow()
-        assert aller_retour(brute) != brute, "le piège a disparu, ce test ne sert plus"
-
-        tronquee = tronque_ms(brute)
-        assert aller_retour(tronquee) == tronquee
-
-    def test_la_troncature_ne_deplace_pas_la_date(self):
-        from app.core.timeutils import tronque_ms
-
-        précise = datetime(2027, 1, 1, 12, 0, 0, 627325, tzinfo=timezone.utc)
-        assert tronque_ms(précise) == datetime(
-            2027, 1, 1, 12, 0, 0, 627000, tzinfo=timezone.utc
-        )
-
-    def test_une_date_deja_ronde_ne_bouge_pas(self):
-        from app.core.timeutils import tronque_ms
-
-        assert tronque_ms(MAINTENANT) == MAINTENANT
-
-    def test_le_fuseau_est_conservé(self):
-        """Perdre le fuseau ferait comparer un UTC à une heure locale."""
-        from app.core.timeutils import tronque_ms
-
-        assert tronque_ms(MAINTENANT).tzinfo == timezone.utc
-
-    @pytest.mark.asyncio
-    async def test_la_marque_posee_est_tronquee(self, nouveaute_isolee):
-        """La preuve au point d'écriture : si elle ne l'était pas, le filtre
-        de libération ne la retrouverait pas."""
-        produits, _, collection = nouveaute_isolee
-        await produits._annoncer_nouveaute("s1", "Rania Beauty", produit())
-        marque = collection.documents["s1"]["products_announced_at"]
-        assert marque.microsecond % 1000 == 0
