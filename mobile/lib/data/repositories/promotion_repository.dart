@@ -22,6 +22,27 @@ class PromotionRepository {
         .toList();
   }
 
+  /// Les remises en cours, tous salons confondus (§3.10).
+  ///
+  /// Publique : un visiteur sans compte est exactement celui qu'une promotion
+  /// doit convaincre. Le serveur borne le rayon et le nombre de résultats —
+  /// l'app ne les recalcule pas.
+  Future<List<LivePromotion>> live({
+    double? lat,
+    double? lng,
+    double maxKm = 25,
+    int limit = 20,
+  }) async {
+    final data = await _api.get('/promotions/live', query: {
+      if (lat != null && lng != null) 'near': '$lat,$lng',
+      'max_km': maxKm,
+      'limit': limit,
+    }) as List;
+    return data
+        .map((e) => LivePromotion.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+  }
+
   Future<Promotion> create(
     String salonId, {
     required PromotionTarget target,

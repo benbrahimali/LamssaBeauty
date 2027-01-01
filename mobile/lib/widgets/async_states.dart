@@ -78,27 +78,39 @@ class AppEmpty extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 40),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(emoji, style: const TextStyle(fontSize: 40)),
-            const SizedBox(height: 14),
-            Text(title,
-                textAlign: TextAlign.center,
-                style: AppTextStyle.playfair(size: 18)),
-            if (subtitle != null) ...[
-              const SizedBox(height: 8),
-              Text(subtitle!,
+    return LayoutBuilder(builder: (context, contraintes) {
+      // Cet état vide s'affiche aussi dans une bande de hauteur fixe — celle
+      // des cartes de salon, quand il n'y en a aucune à montrer. L'aération y
+      // débordait de quelques pixels ; elle cède plutôt que de rogner le
+      // texte, qui est justement ce qu'on vient y lire.
+      final serre =
+          contraintes.maxHeight.isFinite && contraintes.maxHeight < 240;
+      return Center(
+        child: Padding(
+          padding:
+              EdgeInsets.symmetric(horizontal: 32, vertical: serre ? 12 : 40),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(emoji, style: TextStyle(fontSize: serre ? 28 : 40)),
+              SizedBox(height: serre ? 8 : 14),
+              Text(title,
                   textAlign: TextAlign.center,
-                  style: AppTextStyle.dmSans(color: AppColors.sub, size: 13)),
+                  style: AppTextStyle.playfair(size: serre ? 15 : 18)),
+              if (subtitle != null) ...[
+                SizedBox(height: serre ? 4 : 8),
+                Text(subtitle!,
+                    textAlign: TextAlign.center,
+                    maxLines: serre ? 2 : 4,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        AppTextStyle.dmSans(color: AppColors.sub, size: 13)),
+              ],
             ],
-          ],
+          ),
         ),
-      ),
-    );
+      );
+    });
   }
 }
 

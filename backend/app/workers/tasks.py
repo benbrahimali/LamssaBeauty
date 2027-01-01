@@ -216,21 +216,76 @@ async def _article_of(promo):
     return await modele.get(promo.target_id)
 
 
-async def _announce_promotions() -> int:
-    """Prévient les clients du salon des promotions qui viennent de commencer.
+async def announce_promotion(promo) -> bool:
+    """Annonce une promotion précise à ceux qui connaissent le salon.
 
-    Hors de la création de la promotion, volontairement : un salon à cinq cents
-    clients ferait expirer la requête du gérant, et un échec en route laisserait
-    la promotion créée sans que personne le sache. Ici, chaque promotion est
-    marquée avant l'envoi : au pire un lot n'est pas parti, jamais deux fois.
+    Extraite de la boucle du cron pour que la création d'une promotion déjà en
+    cours puisse l'appeler tout de suite : un gérant qui lance une remise à
+    l'instant n'a pas à attendre le prochain passage du cron pour que ses
+    clients l'apprennent. Les deux chemins se partagent la même marque
+    `announced_at`, posée avant l'envoi — l'annonce ne part jamais deux fois,
+    quel que soit celui qui arrive le premier.
+
+    Renvoie vrai si une annonce est effectivement partie.
     """
-    from app.models.documents import Promotion, Salon
+    from app.models.documents import Salon
     from app.services.promotion_service import (
         announce_due,
         effective_price,
         promo_audience,
         promo_headline,
     )
+
+    now = utcnow()
+    if not announce_due(promo, now):
+        return False
+
+    article = await _article_of(promo)
+    salon = await Salon.get(promo.salon_id)
+    if article is None or salon is None:
+        # L'article a été supprimé depuis : plus rien à annoncer, mais on
+        # marque pour ne pas réexaminer cette promotion à chaque passage.
+        promo.announced_at = now
+        await promo.save()
+        return False
+
+    # La marque est posée AVANT l'envoi : un échec à mi-parcours laisse
+    # quelques clients non prévenus, ce qui vaut mieux que de tout
+    # réexpédier aux autres au passage suivant.
+    promo.announced_at = now
+    await promo.save()
+
+    titre, corps = promo_headline(
+        article.name,
+        article.price,
+        effective_price(article.price, promo, now),
+        salon=salon.name,
+    )
+    for client_id in await promo_audience(promo.salon_id):
+        await notify(
+            client_id,
+            NotificationType.NEW_PROMOTION,
+            titre,
+            corps,
+            {
+                "salon_id": str(promo.salon_id),
+                "promotion_id": str(promo.id),
+                "target": promo.target.value,
+                "target_id": str(promo.target_id),
+            },
+        )
+    return True
+
+
+async def _announce_promotions() -> int:
+    """Prévient les clients des promotions qui viennent de commencer.
+
+    Le filet, pas le chemin principal : une promotion lancée sur-le-champ est
+    annoncée par la route elle-même. Restent celles programmées pour plus
+    tard, dont l'heure de départ ne peut être connue que par un passage
+    régulier, et celles dont l'annonce immédiate a échoué.
+    """
+    from app.models.documents import Promotion
 
     now = utcnow()
     candidates = await Promotion.find(
@@ -243,44 +298,8 @@ async def _announce_promotions() -> int:
 
     annoncees = 0
     for promo in candidates:
-        if not announce_due(promo, now):
-            continue
-        article = await _article_of(promo)
-        salon = await Salon.get(promo.salon_id)
-        if article is None or salon is None:
-            # L'article a été supprimé depuis : plus rien à annoncer, mais on
-            # marque pour ne pas réexaminer cette promotion à chaque passage.
-            promo.announced_at = now
-            await promo.save()
-            continue
-
-        # La marque est posée AVANT l'envoi : un échec à mi-parcours laisse
-        # quelques clients non prévenus, ce qui vaut mieux que de tout
-        # réexpédier aux autres au passage suivant.
-        promo.announced_at = now
-        await promo.save()
-
-        titre, corps = promo_headline(
-            article.name,
-            article.price,
-            effective_price(article.price, promo, now),
-            salon=salon.name,
-        )
-        audience = await promo_audience(promo.salon_id)
-        for client_id in audience:
-            await notify(
-                client_id,
-                NotificationType.NEW_PROMOTION,
-                titre,
-                corps,
-                {
-                    "salon_id": str(promo.salon_id),
-                    "promotion_id": str(promo.id),
-                    "target": promo.target.value,
-                    "target_id": str(promo.target_id),
-                },
-            )
-        annoncees += 1
+        if await announce_promotion(promo):
+            annoncees += 1
     return annoncees
 
 

@@ -4,7 +4,9 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
 import '../data/models.dart';
+import '../data/promotion.dart';
 import '../data/repositories/booking_repository.dart';
+import '../data/repositories/promotion_repository.dart';
 import '../data/repositories/style_dna_repository.dart';
 import '../state/auth_controller.dart';
 import '../state/notifications_controller.dart';
@@ -13,6 +15,8 @@ import '../state/salons_controller.dart';
 import '../core/env.dart';
 import '../theme/app_theme.dart';
 import '../widgets/async_states.dart';
+import '../widgets/bottom_nav.dart';
+import '../widgets/promotion_card.dart';
 import '../widgets/common_widgets.dart';
 import 'my_bookings_screen.dart';
 import '../widgets/salon_search_field.dart';
@@ -20,7 +24,14 @@ import '../widgets/salon_search_field.dart';
 class HomeScreen extends StatefulWidget {
   final Function(Salon) onGoSalon;
   final Function(Coiffeur) onGoCoiffeur;
-  final Function(int) onNav;
+
+  /// Changer d'onglet, par son nom.
+  ///
+  /// C'était un index. Or les onglets ne sont pas les mêmes d'un rôle à
+  /// l'autre : « 2 » désignait la cloche au moment où la ligne a été écrite,
+  /// puis les reels se sont glissés dans la liste et la cloche a silencieusement
+  /// changé de destination. Avec un nom, ce glissement ne peut plus arriver.
+  final ValueChanged<LamssaTab> onNav;
   final VoidCallback? onStyleDna;
 
   const HomeScreen({
@@ -38,6 +49,13 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   Future<List<Booking>>? _upcoming;
 
+  /// Les remises en cours autour du client.
+  ///
+  /// Vides tant qu'elles ne sont pas chargées, et la section disparaît s'il
+  /// n'y en a aucune : un bandeau « عروض » sur une liste vide fait croire à
+  /// une panne.
+  List<LivePromotion> _promotions = const [];
+
   /// Style DNA n'existe que si le serveur a une clé de modèle vision — sinon la
   /// carte enverrait l'utilisateur vers un écran qui ne peut que échouer.
   bool _styleDnaAvailable = false;
@@ -52,7 +70,12 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       context.read<SalonsController>().load();
       _reloadUpcoming();
-      _localiser(silencieux: true);
+      // La position d'abord : les remises se cherchent autour du client, pas
+      // au hasard de la base.
+      await _localiser(silencieux: true);
+      if (!mounted) return;
+      await _chargerPromotions();
+      if (!mounted) return;
 
       final available = await context.read<StyleDnaRepository>().isAvailable();
       if (mounted) setState(() => _styleDnaAvailable = available);
@@ -118,6 +141,23 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// Charge les remises en cours, au plus près si la position est connue.
+  ///
+  /// Une promotion manquante n'est pas une panne de l'accueil : en cas
+  /// d'échec la section disparaît, le reste de l'écran reste debout.
+  Future<void> _chargerPromotions() async {
+    final salons = context.read<SalonsController>();
+    try {
+      final trouvees = await context.read<PromotionRepository>().live(
+            lat: salons.lat,
+            lng: salons.lng,
+          );
+      if (mounted) setState(() => _promotions = trouvees);
+    } catch (_) {
+      if (mounted) setState(() => _promotions = const []);
+    }
+  }
+
   void _reloadUpcoming() {
     final auth = context.read<AuthController>();
     if (auth.status != AuthStatus.loggedIn) {
@@ -141,6 +181,7 @@ class _HomeScreenState extends State<HomeScreen> {
         onRefresh: () async {
           await salons.refresh();
           _reloadUpcoming();
+          await _chargerPromotions();
         },
         child: CustomScrollView(
           slivers: [
@@ -152,11 +193,18 @@ class _HomeScreenState extends State<HomeScreen> {
               child: SectionHeader(
                 title: 'قريب منك 📍',
                 actionLabel: 'شوف الكل',
-                onAction: () => widget.onNav(1),
+                onAction: () => widget.onNav(LamssaTab.explore),
               ),
             )),
             SliverToBoxAdapter(child: _buildLocationPrompt(salons)),
             SliverToBoxAdapter(child: _buildNearbySalons(salons)),
+            if (_promotions.isNotEmpty) ...[
+              const SliverToBoxAdapter(child: Padding(
+                padding: EdgeInsets.fromLTRB(24, 24, 24, 14),
+                child: SectionHeader(title: 'عروض اليوم 🏷️'),
+              )),
+              SliverToBoxAdapter(child: _buildPromotions()),
+            ],
             if (salons.featuredStaff.isNotEmpty) ...[
               const SliverToBoxAdapter(child: Padding(
                 padding: EdgeInsets.fromLTRB(24, 24, 24, 14),
@@ -200,7 +248,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           Row(children: [
             GestureDetector(
-              onTap: () => widget.onNav(2),
+              onTap: () => widget.onNav(LamssaTab.notifications),
               child: Container(
                 width: 42, height: 42,
                 decoration: BoxDecoration(
@@ -315,6 +363,31 @@ class _HomeScreenState extends State<HomeScreen> {
           return GestureDetector(
             onTap: () => widget.onGoSalon(salon),
             child: SalonCard(salon: salon),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildPromotions() {
+    return SizedBox(
+      height: LivePromotionCard.hauteur,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        itemCount: _promotions.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 12),
+        itemBuilder: (context, i) {
+          final promo = _promotions[i];
+          return LivePromotionCard(
+            promo: promo,
+            // La remise est dans un salon précis : la carte mène à sa fiche,
+            // là où elle s'applique vraiment.
+            onTap: () => widget.onGoSalon(Salon(
+              id: promo.salonId,
+              name: promo.salonName,
+              type: SalonType.mixte,
+            )),
           );
         },
       ),
@@ -584,6 +657,10 @@ class SalonCard extends StatelessWidget {
           ),
         ),
         Positioned(top: 10, right: 10, child: _buildStatus()),
+        // Le badge de remise se lit depuis la liste : sans lui, il fallait
+        // ouvrir chaque fiche pour savoir laquelle en faisait une.
+        if (salon.hasPromotions)
+          const Positioned(top: 10, left: 10, child: _BadgePromo()),
         if (salon.price.isNotEmpty)
           Positioned(bottom: 10, right: 10, child: _buildPrice()),
       ]),
@@ -727,6 +804,31 @@ class CoiffeurCard extends StatelessWidget {
             style: GoogleFonts.dmSans(
                 fontSize: 10, color: AppColors.gold, fontWeight: FontWeight.w600)),
       ]),
+    );
+  }
+}
+
+/// « Ce salon fait une promotion », lisible depuis la liste (§3.10).
+///
+/// Volontairement sans chiffre : la carte ne connaît qu'un drapeau, et
+/// afficher « -20 % » alors que la remise porte sur un seul article
+/// promettrait plus que le salon ne tient.
+class _BadgePromo extends StatelessWidget {
+  const _BadgePromo();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppColors.pink.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(50),
+      ),
+      child: Text('🔥 عروض',
+          maxLines: 1,
+          softWrap: false,
+          style: GoogleFonts.dmSans(
+              fontSize: 10, fontWeight: FontWeight.w700, color: Colors.black)),
     );
   }
 }

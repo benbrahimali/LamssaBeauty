@@ -4,16 +4,26 @@ Une promotion n'est jamais basculée par une tâche de fond : elle vaut si
 l'instant présent tombe dans sa période. Le serveur reste seul juge du prix —
 l'app ne l'envoie jamais, elle l'affiche.
 """
+import logging
+
 from beanie import PydanticObjectId
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 
 from app.core.deps import can_see_salon, get_salon
 from app.core.security import optional_user, require_role
 from app.core.timeutils import utcnow
-from app.models.documents import Product, Promotion, Salon, Service, User
-from app.models.enums import PromotionTarget, Role
+from app.models.documents import (
+    PUBLIC_SALON_FILTER,
+    Product,
+    Promotion,
+    Salon,
+    Service,
+    User,
+)
+from app.models.enums import PromotionTarget, Role, SalonStatus
 from app.schemas.promotion import PromotionCreate, PromotionUpdate
 from app.services.promotion_service import (
+    announce_due,
     discounted_price,
     effective_price,
     live_promotions_for,
@@ -23,6 +33,7 @@ from app.services.promotion_service import (
     savings_pct,
 )
 
+log = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -90,6 +101,137 @@ async def _target_price(salon: Salon, target: PromotionTarget, target_id) -> flo
 # ─────────────────────────────────────────────────────────────────────────────
 # Consultation
 # ─────────────────────────────────────────────────────────────────────────────
+@router.get("/live", summary="Toutes les promotions en cours, tous salons")
+async def live_promotions(
+    near: str | None = Query(None, description="lat,lng — ex. 36.8065,10.1815"),
+    max_km: float = Query(25, gt=0, le=200),
+    limit: int = Query(40, ge=1, le=100),
+):
+    """Publique, sans salon imposé (§3.10).
+
+    Pour savoir quels salons font une promotion, il fallait ouvrir leurs
+    fiches une par une — autrement dit deviner d'abord où chercher. Les
+    remises sont justement ce qu'on veut voir avant de choisir.
+
+    Seules les promotions réellement en cours sortent, et seulement pour les
+    salons visibles du public : annoncer une remise dans un salon qu'on ne
+    peut pas ouvrir serait une impasse.
+    """
+    maintenant = utcnow()
+    promos = (
+        await Promotion.find(
+            {
+                "active": True,
+                "starts_at": {"$lte": maintenant},
+                "ends_at": {"$gt": maintenant},
+            }
+        )
+        .sort("-starts_at")
+        .to_list()
+    )
+    if not promos:
+        return []
+
+    salons = await _salons_visibles({p.salon_id for p in promos}, near, max_km)
+    if not salons:
+        return []
+
+    articles = await _articles_vises(promos)
+
+    cartes = []
+    for promo in promos:
+        salon = salons.get(promo.salon_id)
+        article = articles.get((promo.target, str(promo.target_id)))
+        if salon is None or article is None:
+            # Article supprimé, ou salon hors rayon : rien à montrer.
+            continue
+        carte = promotion_card(promo, base_price=article.price)
+        carte["salon"] = {
+            "id": str(salon.id),
+            "name": salon.name,
+            "city": salon.city,
+            "photo": salon.photos[0] if salon.photos else None,
+            "rating_avg": salon.rating_avg,
+        }
+        carte["article"] = {
+            "name": article.name,
+            "name_ar": getattr(article, "name_ar", "") or "",
+            "photo": _photo_de(article),
+        }
+        cartes.append(carte)
+        if len(cartes) >= limit:
+            break
+    return cartes
+
+
+async def _salons_visibles(
+    ids: set[PydanticObjectId], near: str | None, max_km: float
+) -> dict[PydanticObjectId, Salon]:
+    """Ceux de ces salons qu'un visiteur a le droit de voir, et assez proches.
+
+    Le filtre géographique passe par la base : reproduire une distance
+    sphérique ici donnerait un rayon différent de celui de la recherche, et
+    deux listes qui se contredisent.
+    """
+    match: dict = {
+        "_id": {"$in": list(ids)},
+        "status": SalonStatus.OPEN.value,
+        **PUBLIC_SALON_FILTER,
+    }
+    if not near:
+        return {s.id: s for s in await Salon.find(match).to_list()}
+
+    try:
+        lat, lng = (float(x) for x in near.split(","))
+    except ValueError:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "Paramètre `near` attendu : lat,lng"
+        )
+    bruts = await Salon.aggregate(
+        [
+            {
+                "$geoNear": {
+                    "near": {"type": "Point", "coordinates": [lng, lat]},
+                    "distanceField": "distance_m",
+                    "maxDistance": max_km * 1000,
+                    "query": match,
+                    "spherical": True,
+                }
+            }
+        ]
+    ).to_list()
+    return {s.id: s for s in (Salon.model_validate(d) for d in bruts)}
+
+
+async def _articles_vises(promos: list[Promotion]) -> dict:
+    """Les produits et prestations visés, en deux requêtes plutôt qu'en deux
+    cents : une par article ferait tenir la page au nombre de promotions."""
+    par_cible: dict[PromotionTarget, list] = {
+        PromotionTarget.PRODUCT: [],
+        PromotionTarget.SERVICE: [],
+    }
+    for promo in promos:
+        par_cible[promo.target].append(promo.target_id)
+
+    trouves = {}
+    for cible, modele in (
+        (PromotionTarget.PRODUCT, Product),
+        (PromotionTarget.SERVICE, Service),
+    ):
+        if not par_cible[cible]:
+            continue
+        for article in await modele.find(
+            {"_id": {"$in": par_cible[cible]}}
+        ).to_list():
+            trouves[(cible, str(article.id))] = article
+    return trouves
+
+
+def _photo_de(article) -> str | None:
+    photos = getattr(article, "photos", None) or []
+    return photos[0] if photos else None
+
+
 @router.get("", summary="Promotions d'un salon")
 async def list_promotions(
     salon_id: PydanticObjectId,
@@ -136,6 +278,7 @@ async def list_promotions(
 async def create_promotion(
     body: PromotionCreate,
     salon_id: PydanticObjectId,
+    background: BackgroundTasks,
     user: User = Depends(require_role(Role.OWNER)),
 ):
     salon = await _owned_salon(salon_id, user)
@@ -169,7 +312,27 @@ async def create_promotion(
 
     promo = Promotion(salon_id=salon.id, **body.model_dump())
     await promo.insert()
+
+    # Une remise qui commence maintenant est annoncée maintenant. En tâche de
+    # fond : un salon à cinq cents clients ferait expirer la requête du gérant,
+    # et le cron reste le filet si l'envoi échoue — la marque `announced_at`
+    # empêche le double envoi. Une promotion programmée pour plus tard sera
+    # annoncée par le cron à son heure de départ, pas avant.
+    if announce_due(promo, utcnow()):
+        background.add_task(_annoncer_en_fond, promo)
+
     return promotion_card(promo, base_price=base)
+
+
+async def _annoncer_en_fond(promo: Promotion) -> None:
+    """Annonce après avoir répondu au gérant. Un échec ne lui coûte rien :
+    le cron repassera."""
+    from app.workers.tasks import announce_promotion
+
+    try:
+        await announce_promotion(promo)
+    except Exception:  # noqa: BLE001 — l'annonce n'est pas le sujet de la requête
+        log.exception("Annonce immédiate de la promotion %s échouée", promo.id)
 
 
 @router.patch("/{promotion_id}", summary="Modifier une promotion")

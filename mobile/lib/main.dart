@@ -515,13 +515,22 @@ class _AppShellState extends State<_AppShell> {
     return _tabContent(role);
   }
 
+  /// Va sur un onglet, s'il existe pour le rôle actif.
+  ///
+  /// Le garde-fou compte : un onglet absent du rôle laisserait la barre sans
+  /// sélection et l'écran sur un contenu que la barre ne désigne plus.
+  void _allerA(LamssaTab onglet) {
+    if (!tabsFor(_auth.role).contains(onglet)) return;
+    setState(() => _tab = onglet);
+  }
+
   Widget _homeContent(AppRole role) => role == AppRole.owner
       ? OwnerDashboardScreen(
           onNav: (_) => setState(() => _tab = LamssaTab.dashboard))
       : HomeScreen(
           onGoSalon: _goSalon,
           onGoCoiffeur: _goCoiffeur,
-          onNav: (i) => setState(() => _tab = tabsFor(role)[i]),
+          onNav: _allerA,
           onStyleDna: _goStyleDna,
         );
 

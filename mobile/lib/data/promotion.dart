@@ -102,3 +102,62 @@ class Promotion {
         announced: json['announced'] == true,
       );
 }
+
+/// Une promotion en cours, telle qu'un client la découvre avant d'avoir
+/// choisi un salon (§3.10).
+///
+/// La promotion seule ne suffit pas à décider : « -20 % » sans savoir sur
+/// quoi ni où n'est qu'un chiffre. Le serveur joint donc l'article et le
+/// salon, pour que la carte se suffise à elle-même.
+class LivePromotion {
+  const LivePromotion({
+    required this.promotion,
+    required this.salonId,
+    required this.salonName,
+    this.salonCity = '',
+    this.salonPhoto,
+    this.salonRating = 0,
+    this.articleName = '',
+    this.articlePhoto,
+  });
+
+  final Promotion promotion;
+  final String salonId;
+  final String salonName;
+  final String salonCity;
+  final String? salonPhoto;
+  final double salonRating;
+
+  /// Le nom arabe s'il existe, sinon celui que le gérant a saisi.
+  final String articleName;
+  final String? articlePhoto;
+
+  /// La photo à montrer : celle de l'article, sinon celle du salon.
+  ///
+  /// Un produit sans photo vaut mieux illustré par sa vitrine que par un
+  /// carré vide — ce qu'on vend ici, c'est d'abord l'envie d'y aller.
+  String? get photo => articlePhoto ?? salonPhoto;
+
+  factory LivePromotion.fromJson(Map<String, dynamic> json) {
+    final salon = Map<String, dynamic>.from((json['salon'] as Map?) ?? const {});
+    final article =
+        Map<String, dynamic>.from((json['article'] as Map?) ?? const {});
+    final nomAr = article['name_ar']?.toString().trim() ?? '';
+    return LivePromotion(
+      promotion: Promotion.fromJson(json),
+      salonId: json['salon_id']?.toString() ?? salon['id']?.toString() ?? '',
+      salonName: salon['name']?.toString() ?? '',
+      salonCity: salon['city']?.toString() ?? '',
+      salonPhoto: _texteOuNull(salon['photo']),
+      salonRating: (salon['rating_avg'] as num?)?.toDouble() ?? 0,
+      articleName:
+          nomAr.isNotEmpty ? nomAr : (article['name']?.toString() ?? ''),
+      articlePhoto: _texteOuNull(article['photo']),
+    );
+  }
+
+  static String? _texteOuNull(Object? valeur) {
+    final texte = valeur?.toString() ?? '';
+    return texte.isEmpty ? null : texte;
+  }
+}

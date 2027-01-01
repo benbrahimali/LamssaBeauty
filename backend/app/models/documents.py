@@ -246,6 +246,11 @@ class Salon(Document):
     # n'arrive pas à scanner doit pouvoir le taper.
     public_code: str = ""
 
+    # Dernière annonce de nouveauté envoyée aux clients du salon (§3.9).
+    # Sans cette marque, un gérant qui saisit dix produits d'affilée enverrait
+    # dix notifications à chacun de ses clients.
+    products_announced_at: datetime | None = None
+
     # Avis (§3.8) — dénormalisés pour trier sans agrégation
     rating_avg: float = 0.0
     rating_count: int = 0
