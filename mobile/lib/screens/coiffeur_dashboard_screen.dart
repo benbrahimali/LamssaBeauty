@@ -115,7 +115,7 @@ class _CoiffeurDashboardScreenState extends State<CoiffeurDashboardScreen> {
     if (!mounted) return;
     showAppSnack(
       context,
-      error ?? (payload.payNow ? 'زبون طيّاح تزاد وتخلّص ✅' : 'زبون طيّاح تزاد ✅'),
+      error ?? (payload.payNow ? 'Passager تزاد وتخلّص ✅' : 'Passager تزاد ✅'),
       success: error == null,
     );
   }
@@ -252,7 +252,7 @@ class _CoiffeurDashboardScreenState extends State<CoiffeurDashboardScreen> {
                             border: Border.all(
                                 color: AppColors.teal.withValues(alpha: 0.35)),
                           ),
-                          child: Text('➕ طيّاح', style: AppTextStyle.dmSans(
+                          child: Text('➕ Passager', style: AppTextStyle.dmSans(
                             size: 12,
                             weight: FontWeight.w700,
                             color: AppColors.teal,

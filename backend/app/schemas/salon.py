@@ -158,3 +158,8 @@ class SalonCard(BaseModel):
     distance_km: float | None = None
     price_from: float | None = None
     staff_count: int = 0
+
+    # Un salon qui fait une remise le dit sur sa carte (§3.10). Sans ce
+    # drapeau, il fallait ouvrir chaque fiche pour savoir laquelle en avait
+    # une — autrement dit deviner d'abord où chercher.
+    has_promotions: bool = False

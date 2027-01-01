@@ -124,6 +124,7 @@ class NotificationType(str, Enum):
     PAYROLL_PAID = "payroll_paid"        # au coiffeur : sa paie a été versée
     LOW_STOCK = "low_stock"              # au gérant : un produit s'épuise
     NEW_PROMOTION = "new_promotion"      # au client : une remise commence dans un salon qu'il connaît
+    NEW_PRODUCT = "new_product"          # au client : un salon qu'il connaît a garni son rayon
     BACK_IN_STOCK = "back_in_stock"      # au client : le produit qu'il attendait est revenu
     PROMOTION_ENDED = "promotion_ended"  # au gérant : sa promotion vient de se terminer
 

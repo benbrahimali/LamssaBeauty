@@ -108,6 +108,12 @@ class Salon {
   final double lng;
   final List<String> photos;
 
+  /// Ce salon a au moins une remise en cours (§3.10).
+  ///
+  /// Sans ce drapeau, il fallait ouvrir chaque fiche pour savoir laquelle en
+  /// avait une — autrement dit deviner d'abord où chercher.
+  final bool hasPromotions;
+
   const Salon({
     required this.id,
     required this.name,
@@ -124,6 +130,7 @@ class Salon {
     this.lat = 0,
     this.lng = 0,
     this.photos = const [],
+    this.hasPromotions = false,
   });
 
   String get initials => initialsOf(name);
@@ -150,6 +157,7 @@ class Salon {
       lat: _toDouble(json['lat']),
       lng: _toDouble(json['lng']),
       photos: (json['photos'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+      hasPromotions: json['has_promotions'] == true,
     );
   }
 
@@ -584,6 +592,11 @@ class AppNotification {
     'closure_ready': '📊',
     'new_portfolio': '🔥',
     'new_review': '⭐',
+    'new_promotion': '🏷️',
+    'new_product': '🧴',
+    'back_in_stock': '📦',
+    'low_stock': '⚠️',
+    'promotion_ended': '🏁',
   };
 
   factory AppNotification.fromJson(Map<String, dynamic> json) {

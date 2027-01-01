@@ -204,6 +204,41 @@ clients — ni recherche, ni carte, ni réservation — jusqu'à sa validation.
 
 ---
 
+## 🧪 Lancer les tests
+
+```bash
+cd backend
+pytest                    # 980 tests, aucune infrastructure requise
+pytest -m integration     # contre un vrai MongoDB local
+```
+
+Les tests d'intégration sont **exclus par défaut**, comme leurs équivalents
+Flutter (`flutter test --exclude-tags integration`). Ils vérifient ce qu'un
+faux ne peut que supposer : qu'un filtre `{champ: None}` retrouve un document
+où le champ est **absent** — le cas des salons créés avant l'ajout du champ —,
+qu'une écriture soit réellement atomique entre deux requêtes simultanées, et
+qu'une date écrite se relise comme on l'attend.
+
+Sans serveur en face, ils se **sautent** au lieu d'échouer. Pour en avoir un :
+
+```bash
+cd backend && docker compose up -d mongo     # mongo:7, port 27017
+pytest -m integration
+docker compose stop mongo
+```
+
+Ils **ne peuvent pas** viser Atlas : la fixture refuse toute cible non locale,
+en s'appuyant sur `uri_mongo_locale` — l'helper qui protège déjà le seed.
+Chaque test reçoit une base tirée au hasard (`lamssa_itest_…`), supprimée
+ensuite. L'intégration continue les rend obligatoires : le workflow
+`.github/workflows/backend.yml` démarre un conteneur `mongo:7` gratuit.
+
+```bash
+cd mobile
+flutter test --exclude-tags integration      # 562 tests
+flutter analyze lib test
+```
+
 ## ⚪ Qualité — non bloquant
 
 - [ ] **Style DNA** : clés Anthropic et Gemini vides, la fonctionnalité est masquée.

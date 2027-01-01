@@ -15,6 +15,7 @@ from app.models.documents import (
     PUBLIC_SALON_FILTER,
     Booking,
     GeoPoint,
+    Promotion,
     Review,
     Salon,
     Service,
@@ -103,7 +104,32 @@ async def _search_clause(q: str) -> dict:
     return search_clause(q, sorted({m.salon_id for m in equipe}, key=str))
 
 
-async def _to_card(salon: Salon, distance_m: float | None = None) -> SalonCard:
+async def _salons_en_promotion(ids: list) -> set:
+    """Ceux de ces salons qui ont au moins une promotion en cours.
+
+    Une seule requête pour toute la page : une par salon ferait payer la
+    recherche au nombre de résultats.
+    """
+    if not ids:
+        return set()
+    maintenant = utcnow()
+    promos = await Promotion.find(
+        {
+            "salon_id": {"$in": ids},
+            "active": True,
+            "starts_at": {"$lte": maintenant},
+            "ends_at": {"$gt": maintenant},
+        }
+    ).to_list()
+    return {p.salon_id for p in promos}
+
+
+async def _to_card(
+    salon: Salon,
+    distance_m: float | None = None,
+    *,
+    en_promotion: bool = False,
+) -> SalonCard:
     services = await Service.find(
         Service.salon_id == salon.id, Service.active == True  # noqa: E712
     ).to_list()
@@ -124,6 +150,7 @@ async def _to_card(salon: Salon, distance_m: float | None = None) -> SalonCard:
         distance_km=round(distance_m / 1000, 2) if distance_m is not None else None,
         price_from=min((s.price for s in services), default=None),
         staff_count=staff_count,
+        has_promotions=en_promotion,
     )
 
 
@@ -168,13 +195,20 @@ async def search_salons(
             {"$limit": limit},
         ]
         raw = await Salon.aggregate(pipeline).to_list()
+        trouves = [Salon.model_validate(doc) for doc in raw]
+        remises = await _salons_en_promotion([s.id for s in trouves])
         cards = [
-            await _to_card(Salon.model_validate(doc), doc.get("distance_m"))
-            for doc in raw
+            await _to_card(
+                salon, doc.get("distance_m"), en_promotion=salon.id in remises
+            )
+            for salon, doc in zip(trouves, raw)
         ]
     else:
         salons = await Salon.find(match).limit(limit).to_list()
-        cards = [await _to_card(s) for s in salons]
+        remises = await _salons_en_promotion([s.id for s in salons])
+        cards = [
+            await _to_card(s, en_promotion=s.id in remises) for s in salons
+        ]
 
     if open_now:
         cards = [c for c in cards if c.is_open_now]

@@ -5,8 +5,18 @@ avant de s'y rendre —, mais seul le gérant du salon l'administre. Le stock ne
 se modifie jamais directement : chaque variation laisse un mouvement, pour
 qu'un écart de rayon reste explicable.
 """
+import logging
+
 from beanie import PydanticObjectId
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Query,
+    UploadFile,
+    status,
+)
 
 from app.core.deps import can_see_salon, get_salon
 from app.core.security import current_user, optional_user, require_role
@@ -23,6 +33,7 @@ from app.models.documents import (
 from app.models.enums import NotificationType, PromotionTarget, Role, StockReason
 from app.schemas.product import ProductCreate, ProductUpdate, SaleCreate, StockAdjust
 from app.services import cloudinary_service
+from app.services.annonce_service import annonce_nouveaute_due
 from app.services.catalog_stats import sale_discount
 from app.services.notification_service import notify
 from app.services.promotion_service import (
@@ -42,6 +53,7 @@ from app.services.stock_service import (
 )
 from app.services.storage_service import save_image
 
+log = logging.getLogger(__name__)
 router = APIRouter()
 
 #: Au-delà, la fiche devient un catalogue qu'on ne fait plus défiler.
@@ -218,6 +230,7 @@ async def list_products(
 async def create_product(
     body: ProductCreate,
     salon_id: PydanticObjectId,
+    background: BackgroundTasks,
     user: User = Depends(require_role(Role.OWNER)),
 ):
     salon = await _owned_salon(salon_id, user)
@@ -239,6 +252,22 @@ async def create_product(
             note="stock initial",
             created_by=user.id,
         ).insert()
+
+    # Les clients du salon l'apprennent tout de suite, mais pas dix fois : un
+    # gérant garnit son rayon d'une traite, et dix notifications coup sur coup
+    # font désinstaller l'app. En tâche de fond, comme pour les promotions —
+    # la réponse au gérant ne doit pas attendre cinq cents envois.
+    #
+    # Le premier tri se fait ici sur ce qu'on a déjà lu, pour ne pas écrire en
+    # base à chaque produit d'un réassort ; la décision, elle, se prend dans
+    # la tâche de fond, où la base tranche. La revendication n'y est pas posée
+    # avant parce qu'un processus arrêté entre la réponse et la tâche — Render
+    # gratuit s'endort — laisserait une marque posée sans que rien ne parte.
+    if annonce_nouveaute_due(salon.products_announced_at, utcnow()):
+        from app.workers.tasks import annoncer_nouveaute
+
+        background.add_task(annoncer_nouveaute, salon.id, salon.name, product)
+
     return product_card(product)
 
 

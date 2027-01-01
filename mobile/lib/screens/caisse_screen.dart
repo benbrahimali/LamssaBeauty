@@ -313,8 +313,8 @@ class _CaisseScreenState extends State<CaisseScreen> {
       context,
       error ??
           (payload.payNow
-              ? 'زبون طيّاح تزاد وتخلّص ✅'
-              : 'زبون طيّاح تزاد للأجندة — ما تنساش « خلّص » ✅'),
+              ? 'Passager تزاد وتخلّص ✅'
+              : 'Passager تزاد للأجندة — ما تنساش « خلّص » ✅'),
       success: error == null,
     );
   }
@@ -332,7 +332,7 @@ class _CaisseScreenState extends State<CaisseScreen> {
             border: Border.all(color: AppColors.teal.withValues(alpha: 0.35)),
           ),
           alignment: Alignment.center,
-          child: Text('➕ زبون طيّاح (walk-in)',
+          child: Text('➕ Passager',
               style: AppTextStyle.dmSans(
                 size: 14,
                 weight: FontWeight.w700,

@@ -60,6 +60,18 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
   bool _saving = false;
   bool _uploading = false;
 
+  /// Photos choisies avant que le produit existe.
+  ///
+  /// À la création il n'y a pas encore d'identifiant à qui envoyer un fichier.
+  /// Le bloc photos était donc simplement caché, et le gérant se retrouvait
+  /// avec une fiche sans image qu'il fallait rouvrir pour l'illustrer —
+  /// autant dire jamais. Les fichiers attendent ici, puis partent dès que le
+  /// serveur a rendu l'identifiant du produit.
+  final List<File> _enAttente = [];
+
+  /// Le serveur refuse au-delà ; autant le dire avant d'envoyer.
+  static const int _maxPhotos = 5;
+
   /// Vrai dès la première tentative d'enregistrement.
   ///
   /// Les erreurs n'apparaissent qu'après : un formulaire qui proteste avant
@@ -136,7 +148,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
     setState(() => _saving = true);
     try {
       if (_creation) {
-        await _repo.create(
+        final cree = await _repo.create(
           widget.salonId,
           name: nom,
           nameAr: _nomAr.text.trim(),
@@ -145,6 +157,16 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
           stock: lireEntier(_stockInitial.text) ?? 0,
           lowStockThreshold: lireEntier(_seuil.text) ?? 0,
         );
+        final perdues = await _televerserEnAttente(cree.id);
+        if (!mounted) return;
+        if (perdues > 0) {
+          // La fiche est créée : la refuser maintenant ferait perdre la
+          // saisie. On la garde et on dit franchement ce qui manque.
+          Navigator.of(context).pop(true);
+          showAppSnack(context,
+              'المنتج تزاد ✅ أما $perdues تصويرة ما تبعثتش — زيدها من التبديل');
+          return;
+        }
       } else {
         await _repo.update(
           _produit!.id,
@@ -167,6 +189,19 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
         success: true);
   }
 
+  /// Envoie les photos mises de côté. Renvoie le nombre de refusées.
+  Future<int> _televerserEnAttente(String productId) async {
+    var perdues = 0;
+    for (final fichier in _enAttente) {
+      try {
+        await _repo.uploadPhoto(productId, fichier);
+      } on ApiException {
+        perdues++;
+      }
+    }
+    return perdues;
+  }
+
   Future<void> _ajouterPhoto(ImageSource source) async {
     final picked = await ImagePicker().pickImage(
       source: source,
@@ -176,9 +211,16 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
     );
     if (picked == null || !mounted) return;
 
+    final produit = _produit;
+    if (produit == null) {
+      // Rien à qui l'envoyer encore : la photo attend l'enregistrement.
+      setState(() => _enAttente.add(File(picked.path)));
+      return;
+    }
+
     setState(() => _uploading = true);
     try {
-      final maj = await _repo.uploadPhoto(_produit!.id, File(picked.path));
+      final maj = await _repo.uploadPhoto(produit.id, File(picked.path));
       if (mounted) setState(() => _produit = maj);
     } on ApiException catch (e) {
       if (mounted) showAppSnack(context, e.message);
@@ -283,10 +325,8 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
               style: AppTextStyle.dmSans(),
               decoration: _deco('وصف قصير', hint: 'اختياري'),
             ),
-            if (!_creation) ...[
-              const SizedBox(height: 18),
-              _photos(),
-            ],
+            const SizedBox(height: 18),
+            _photos(),
             const SizedBox(height: 20),
             SizedBox(
               width: double.infinity,
@@ -318,7 +358,9 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
   }
 
   Widget _photos() {
-    final photos = _produit?.photos ?? const <String>[];
+    final distantes = _produit?.photos ?? const <String>[];
+    final total = distantes.length + _enAttente.length;
+    final plein = total >= _maxPhotos;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -328,10 +370,10 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('📸 التصاور', style: AppTextStyle.dmSans(weight: FontWeight.w700)),
         const SizedBox(height: 10),
-        if (photos.isEmpty)
+        if (total == 0)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: Text('بلا تصويرة، المنتج ما يبانش في الواجهة',
+            child: Text('بلا تصويرة، المنتج ما يبانش مليح عند الحرفاء',
                 style: AppTextStyle.dmSans(size: 12, color: AppColors.sub)),
           )
         else
@@ -339,42 +381,48 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
             height: 80,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              itemCount: photos.length,
+              itemCount: total,
               separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (_, i) => Stack(children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: CachedNetworkImage(
-                    imageUrl: Env.mediaUrl(photos[i]),
-                    width: 80,
-                    height: 80,
-                    fit: BoxFit.cover,
-                    placeholder: (_, __) =>
-                        const ColoredBox(color: AppColors.card),
-                    errorWidget: (_, __, ___) => const Icon(
-                        Icons.broken_image_outlined,
-                        color: AppColors.sub),
-                  ),
-                ),
-                PositionedDirectional(
-                  top: 0,
-                  end: 0,
-                  child: GestureDetector(
-                    onTap: () => _retirerPhoto(photos[i]),
-                    child: Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: const BoxDecoration(
-                        color: Colors.black54,
-                        shape: BoxShape.circle,
+              itemBuilder: (_, i) => i < distantes.length
+                  ? _vignette(
+                      image: CachedNetworkImage(
+                        imageUrl: Env.mediaUrl(distantes[i]),
+                        width: 80,
+                        height: 80,
+                        fit: BoxFit.cover,
+                        placeholder: (_, __) =>
+                            const ColoredBox(color: AppColors.card),
+                        errorWidget: (_, __, ___) => const Icon(
+                            Icons.broken_image_outlined,
+                            color: AppColors.sub),
                       ),
-                      child: const Icon(Icons.close_rounded,
-                          size: 14, color: Colors.white),
+                      onRetirer: () => _retirerPhoto(distantes[i]),
+                    )
+                  : _vignette(
+                      image: Image.file(
+                        _enAttente[i - distantes.length],
+                        width: 80,
+                        height: 80,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const ColoredBox(
+                          color: AppColors.card,
+                          child: Icon(Icons.broken_image_outlined,
+                              color: AppColors.sub),
+                        ),
+                      ),
+                      // Une photo pas encore partie se distingue : sinon on
+                      // croit la fiche illustrée avant de l'avoir enregistrée.
+                      enAttente: true,
+                      onRetirer: () => setState(
+                          () => _enAttente.removeAt(i - distantes.length)),
                     ),
-                  ),
-                ),
-              ]),
             ),
           ),
+        if (_creation && _enAttente.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text('التصاور يتبعثو كي تسجّل المنتج',
+              style: AppTextStyle.dmSans(size: 11, color: AppColors.sub)),
+        ],
         if (_uploading)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 8),
@@ -385,8 +433,9 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
         Row(children: [
           Expanded(
             child: OutlinedButton.icon(
-              onPressed:
-                  _uploading ? null : () => _ajouterPhoto(ImageSource.camera),
+              onPressed: _uploading || plein
+                  ? null
+                  : () => _ajouterPhoto(ImageSource.camera),
               icon: const Icon(Icons.photo_camera_rounded, size: 16),
               label: FittedBox(
                 fit: BoxFit.scaleDown,
@@ -401,8 +450,9 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
           const SizedBox(width: 8),
           Expanded(
             child: OutlinedButton.icon(
-              onPressed:
-                  _uploading ? null : () => _ajouterPhoto(ImageSource.gallery),
+              onPressed: _uploading || plein
+                  ? null
+                  : () => _ajouterPhoto(ImageSource.gallery),
               icon: const Icon(Icons.photo_library_rounded, size: 16),
               label: FittedBox(
                 fit: BoxFit.scaleDown,
@@ -416,9 +466,54 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
             ),
           ),
         ]),
+        if (plein) ...[
+          const SizedBox(height: 6),
+          Text('وصلت لـ $_maxPhotos تصاور — نحّي وحدة باش تزيد أخرى',
+              style: AppTextStyle.dmSans(size: 11, color: AppColors.sub)),
+        ],
       ]),
     );
   }
+
+  /// Une vignette et sa croix de retrait.
+  Widget _vignette({
+    required Widget image,
+    required VoidCallback onRetirer,
+    bool enAttente = false,
+  }) =>
+      Stack(children: [
+        ClipRRect(borderRadius: BorderRadius.circular(10), child: image),
+        if (enAttente)
+          PositionedDirectional(
+            bottom: 4,
+            start: 4,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.6),
+                borderRadius: BorderRadius.circular(50),
+              ),
+              child: Text('⏳',
+                  style: AppTextStyle.dmSans(size: 9, color: Colors.white)),
+            ),
+          ),
+        PositionedDirectional(
+          top: 0,
+          end: 0,
+          child: GestureDetector(
+            onTap: onRetirer,
+            child: Container(
+              padding: const EdgeInsets.all(3),
+              decoration: const BoxDecoration(
+                color: Colors.black54,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.close_rounded,
+                  size: 14, color: Colors.white),
+            ),
+          ),
+        ),
+      ]);
 
   /// Un champ dont on sait encore ce qu'il contient une fois rempli.
   ///

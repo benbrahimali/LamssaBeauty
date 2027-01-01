@@ -12,6 +12,22 @@ jobs:
     defaults:
       run:
         working-directory: backend
+
+    # Un mongod jetable, gratuit et fourni par le coureur. Certaines promesses
+    # ne tiennent qu'au niveau du serveur — un filtre qui retrouve un champ
+    # absent, une écriture réellement atomique entre deux requêtes — et un
+    # faux ne peut que les supposer. En local ces tests se sautent faute de
+    # serveur ; ici ils sont obligatoires.
+    services:
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1})'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,6 +41,12 @@ jobs:
 
       - name: Tests unitaires
         run: python -m pytest -q
+
+      # `-m integration` plutôt que la suite entière : les tests unitaires
+      # viennent déjà de passer, et les rejouer masquerait lequel des deux
+      # jeux a échoué.
+      - name: Tests d'intégration (MongoDB réel)
+        run: python -m pytest -m integration -q
 
       - name: Vérifier que l'API se monte (routes + OpenAPI)
         run: python -c "from app.main import app; s=app.openapi(); print(len(s['paths']), 'chemins'); assert len(s['paths']) > 40"

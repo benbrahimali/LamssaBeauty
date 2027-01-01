@@ -81,9 +81,11 @@ NotificationTarget targetFor(String type, AppRole role) {
       return NotificationTarget.reels;
 
     case 'new_promotion':
+    case 'new_product':
     case 'back_in_stock':
-      // La remise et le réassort sont dans un salon précis. Un gérant peut en
-      // recevoir aussi : il est client ailleurs, et c'est la même fiche.
+      // La remise, la nouveauté du rayon et le réassort sont dans un salon
+      // précis. Un gérant peut en recevoir aussi : il est client ailleurs, et
+      // c'est la même fiche.
       return NotificationTarget.salon;
 
     case 'low_stock':

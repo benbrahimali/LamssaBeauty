@@ -13,6 +13,22 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def tronque_ms(dt: datetime) -> datetime:
+    """Tronque à la milliseconde, la seule précision que MongoDB conserve.
+
+    BSON stocke les dates en millisecondes : on écrit `…627325`, on relit
+    `…627000`. Un filtre Mongo n'en souffre pas — le pilote tronque aussi la
+    valeur cherchée, les deux se retrouvent donc. Ce qui casse, c'est une
+    comparaison faite **en Python** entre une date gardée en mémoire et la
+    même relue de la base : elles ne sont pas égales, et un `if` le dirait
+    sans bruit.
+
+    Tronquer à l'écriture maintient l'invariant « ce que j'ai en mémoire est
+    ce qui est en base », pour que la question ne se pose pas.
+    """
+    return dt.replace(microsecond=(dt.microsecond // 1000) * 1000)
+
+
 def as_utc(dt: datetime) -> datetime:
     """Normalise en UTC ; un datetime naïf est considéré comme déjà UTC."""
     if dt.tzinfo is None:

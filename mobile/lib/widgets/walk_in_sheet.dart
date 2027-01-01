@@ -107,7 +107,7 @@ class _WalkInSheetState extends State<WalkInSheet> {
               ),
             ),
             const SizedBox(height: 18),
-            Text('زبون طيّاح', style: AppTextStyle.playfair(size: 20)),
+            Text('Passager', style: AppTextStyle.playfair(size: 20)),
             const SizedBox(height: 4),
             Text(
               'زيدو للأجندة باش الكاسة تبقى صحيحة',
@@ -193,7 +193,7 @@ class _WalkInSheetState extends State<WalkInSheet> {
                       if (_serviceIds.contains(s.id)) s.id,
                   ],
                   clientName: _nameCtrl.text.trim().isEmpty
-                      ? 'زبون طيّاح'
+                      ? 'Passager'
                       : _nameCtrl.text.trim(),
                   payNow: _payNow,
                   method: _method,

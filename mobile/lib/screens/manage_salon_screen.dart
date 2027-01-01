@@ -9,7 +9,6 @@ import 'package:provider/provider.dart';
 import '../core/api_exception.dart';
 import '../data/models.dart';
 import '../core/env.dart';
-import '../core/money.dart';
 import '../data/product.dart';
 import '../data/repositories/product_repository.dart';
 import '../data/repositories/salon_admin_repository.dart';
@@ -707,72 +706,13 @@ class _ManageSalonScreenState extends State<ManageSalonScreen> {
       separatorBuilder: (_, __) => const SizedBox(height: 10),
       itemBuilder: (context, i) {
         final produit = _products[i];
-        return Opacity(
-          // Un produit retiré de la vente reste listé pour le gérant : lui
-          // seul peut le remettre en rayon.
-          opacity: produit.active ? 1 : 0.5,
-          child: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppColors.card,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AppColors.border),
-            ),
-            child: Row(children: [
-              ProductThumb(product: produit, size: 54),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(produit.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTextStyle.dmSans(
-                            size: 14, weight: FontWeight.w700)),
-                    const SizedBox(height: 5),
-                    Wrap(spacing: 8, runSpacing: 4, children: [
-                      StockBadge(state: produit.stockState, compact: true),
-                      if (produit.onPromotion)
-                        PromoBadge(savingsPct: produit.savingsPct),
-                      Text('${produit.stock} في المخزون',
-                          style: AppTextStyle.dmSans(
-                              size: 11, color: AppColors.sub)),
-                      if (!produit.active)
-                        Text('موقّف',
-                            style: AppTextStyle.dmSans(
-                                size: 11, color: AppColors.red)),
-                    ]),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              Text(formatDt(produit.finalPrice),
-                  style: AppTextStyle.playfair(size: 15, color: AppColors.gold)),
-              // Boutons resserrés : vendre, stock et le menu tiennent en bout
-              // de ligne sur un téléphone ordinaire.
-              if (produit.sellable)
-                IconButton(
-                  tooltip: 'بيع',
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                  onPressed: () => _sellProduct(produit),
-                  icon: const Icon(Icons.point_of_sale_rounded,
-                      size: 18, color: AppColors.gold),
-                ),
-              IconButton(
-                tooltip: 'المخزون',
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                onPressed: () => _openStock(produit),
-                icon: const Icon(Icons.inventory_2_outlined,
-                    size: 18, color: AppColors.sub),
-              ),
-              _menu(
-                onEdit: () => _editProduct(produit),
-                onDelete: () => _deleteProduct(produit),
-              ),
-            ]),
+        return ManagedProductTile(
+          product: produit,
+          onSell: () => _sellProduct(produit),
+          onStock: () => _openStock(produit),
+          menu: _menu(
+            onEdit: () => _editProduct(produit),
+            onDelete: () => _deleteProduct(produit),
           ),
         );
       },
