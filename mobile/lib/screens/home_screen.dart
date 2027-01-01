@@ -4,8 +4,10 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
 import '../data/models.dart';
+import '../data/product.dart';
 import '../data/promotion.dart';
 import '../data/repositories/booking_repository.dart';
+import '../data/repositories/product_repository.dart';
 import '../data/repositories/promotion_repository.dart';
 import '../data/repositories/style_dna_repository.dart';
 import '../state/auth_controller.dart';
@@ -16,6 +18,7 @@ import '../core/env.dart';
 import '../theme/app_theme.dart';
 import '../widgets/async_states.dart';
 import '../widgets/bottom_nav.dart';
+import '../widgets/live_product_card.dart';
 import '../widgets/promotion_card.dart';
 import '../widgets/common_widgets.dart';
 import 'my_bookings_screen.dart';
@@ -55,6 +58,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// n'y en a aucune : un bandeau « عروض » sur une liste vide fait croire à
   /// une panne.
   List<LivePromotion> _promotions = const [];
+  List<LiveProduct> _produits = const [];
 
   /// Style DNA n'existe que si le serveur a une clé de modèle vision — sinon la
   /// carte enverrait l'utilisateur vers un écran qui ne peut que échouer.
@@ -75,6 +79,8 @@ class _HomeScreenState extends State<HomeScreen> {
       await _localiser(silencieux: true);
       if (!mounted) return;
       await _chargerPromotions();
+      if (!mounted) return;
+      await _chargerProduits();
       if (!mounted) return;
 
       final available = await context.read<StyleDnaRepository>().isAvailable();
@@ -158,6 +164,27 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// Charge les rayons des salons alentour (§3.9).
+  ///
+  /// Une seule page ici : l'accueil montre, il n'inventorie pas. La suite se
+  /// déroule sur l'écran du salon, où le client sait déjà ce qu'il cherche.
+  ///
+  /// Comme pour les remises, un échec efface la section plutôt que l'écran :
+  /// un rayon indisponible ne doit pas empêcher de trouver un coiffeur.
+  Future<void> _chargerProduits() async {
+    final salons = context.read<SalonsController>();
+    try {
+      final page = await context.read<ProductRepository>().live(
+            lat: salons.lat,
+            lng: salons.lng,
+            limit: 12,
+          );
+      if (mounted) setState(() => _produits = page.items);
+    } catch (_) {
+      if (mounted) setState(() => _produits = const []);
+    }
+  }
+
   void _reloadUpcoming() {
     final auth = context.read<AuthController>();
     if (auth.status != AuthStatus.loggedIn) {
@@ -182,6 +209,7 @@ class _HomeScreenState extends State<HomeScreen> {
           await salons.refresh();
           _reloadUpcoming();
           await _chargerPromotions();
+          await _chargerProduits();
         },
         child: CustomScrollView(
           slivers: [
@@ -204,6 +232,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: SectionHeader(title: 'عروض اليوم 🏷️'),
               )),
               SliverToBoxAdapter(child: _buildPromotions()),
+            ],
+            if (_produits.isNotEmpty) ...[
+              const SliverToBoxAdapter(child: Padding(
+                padding: EdgeInsets.fromLTRB(24, 24, 24, 14),
+                child: SectionHeader(title: 'جديد في الرفوف 🧴'),
+              )),
+              SliverToBoxAdapter(child: _buildProduits()),
             ],
             if (salons.featuredStaff.isNotEmpty) ...[
               const SliverToBoxAdapter(child: Padding(
@@ -386,6 +421,31 @@ class _HomeScreenState extends State<HomeScreen> {
             onTap: () => widget.onGoSalon(Salon(
               id: promo.salonId,
               name: promo.salonName,
+              type: SalonType.mixte,
+            )),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildProduits() {
+    return SizedBox(
+      height: LiveProductCard.hauteur,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        itemCount: _produits.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 12),
+        itemBuilder: (context, i) {
+          final article = _produits[i];
+          return LiveProductCard(
+            article: article,
+            // Le produit se vend au comptoir : la carte mène au salon, pas à
+            // un panier. On ne promet pas une livraison qui n'existe pas.
+            onTap: () => widget.onGoSalon(Salon(
+              id: article.salonId,
+              name: article.salonName,
               type: SalonType.mixte,
             )),
           );

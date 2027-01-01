@@ -116,6 +116,27 @@ class ProductRepository {
   Future<void> unwatch(String productId) =>
       _api.delete('/products/$productId/watch');
 
+  /// Les rayons des salons alentour, tous salons confondus (§3.9).
+  ///
+  /// Publique, et paginée : le serveur rend un repère que l'on lui repasse
+  /// pour la page suivante. On ne recalcule rien ici — ni le rayon, ni quels
+  /// produits sont déjà montrés par la section des remises.
+  Future<PageProduits> live({
+    double? lat,
+    double? lng,
+    double maxKm = 25,
+    int limit = 20,
+    String? cursor,
+  }) async {
+    final data = await _api.get('/products/live', query: {
+      if (lat != null && lng != null) 'near': '$lat,$lng',
+      'max_km': maxKm,
+      'limit': limit,
+      if (cursor != null) 'cursor': cursor,
+    }) as Map<String, dynamic>;
+    return PageProduits.fromJson(data);
+  }
+
   Future<Product> uploadPhoto(String productId, File image) async {
     final data = await _api.postMultipart(
       '/products/$productId/photos',

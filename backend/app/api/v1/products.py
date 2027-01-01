@@ -25,6 +25,7 @@ from app.models.documents import (
     CashClosure,
     Product,
     ProductSale,
+    Promotion,
     Salon,
     StockMovement,
     StockWatch,
@@ -36,6 +37,15 @@ from app.services import cloudinary_service
 from app.services.annonce_service import annonce_nouveaute_due
 from app.services.catalog_stats import sale_discount
 from app.services.notification_service import notify
+from app.services.vitrine_service import (
+    LIMITE_DEFAUT,
+    LIMITE_MAX,
+    curseur_decode,
+    curseur_encode,
+    filtre_produits_vitrine,
+    page_et_suite,
+    salons_visibles,
+)
 from app.services.promotion_service import (
     effective_price,
     live_promotions_for,
@@ -188,6 +198,100 @@ async def _tell_waiting_clients(product: Product, before: int) -> int:
 # ─────────────────────────────────────────────────────────────────────────────
 # Catalogue
 # ─────────────────────────────────────────────────────────────────────────────
+@router.get("/live", summary="Produits en vente, tous salons")
+async def live_products(
+    near: str | None = Query(None, description="lat,lng — ex. 36.8065,10.1815"),
+    max_km: float = Query(25, gt=0, le=200),
+    limit: int = Query(LIMITE_DEFAUT, ge=1, le=LIMITE_MAX),
+    cursor: str | None = Query(None, description="Repère rendu par la page précédente"),
+):
+    """Publique, sans salon imposé (§3.9).
+
+    Pendant des mois, voir ce qu'un salon vendait supposait d'ouvrir sa fiche
+    — donc de savoir d'abord lequel ouvrir. Les rayons méritent la même
+    vitrine que les remises : c'est souvent un produit qui fait découvrir un
+    salon, pas l'inverse.
+
+    Ce que cette route ne montre **pas** est aussi important. Un produit déjà
+    remisé appartient à la section des promotions : l'afficher ici le
+    montrerait deux fois, au prix fort d'un côté et remisé de l'autre. Un
+    produit épuisé n'y est pas non plus — envoyer quelqu'un chercher ce qui
+    n'est plus là coûte plus cher qu'une carte en moins.
+
+    **Déclarée avant toute route `/{product_id}`**, sinon FastAPI lirait
+    « live » comme un identifiant de produit. Un test l'épingle.
+    """
+    curseur = None
+    if cursor:
+        curseur = curseur_decode(cursor)
+        if curseur is None:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "Curseur illisible — repartez sans `cursor`",
+            )
+
+    salons = await salons_visibles(near, max_km)
+    if not salons:
+        return {"items": [], "next_cursor": None}
+
+    ids = list(salons)
+    exclus = await _produits_deja_en_promotion(ids)
+
+    # Un de plus que la page : sa présence dit qu'il existe une suite, sans
+    # avoir à compter la collection.
+    trouves = (
+        await Product.find(
+            filtre_produits_vitrine(ids, exclus=exclus, curseur=curseur)
+        )
+        .sort("-created_at", "-_id")
+        .limit(limit + 1)
+        .to_list()
+    )
+    produits, suite = page_et_suite(trouves, limit)
+
+    cartes = []
+    for produit in produits:
+        salon = salons.get(produit.salon_id)
+        if salon is None:  # pragma: no cover — le $in vient de `salons`
+            continue
+        carte = product_card(produit)
+        carte["salon"] = {
+            "id": str(salon.id),
+            "name": salon.name,
+            "city": salon.city,
+            "photo": salon.photos[0] if salon.photos else None,
+            "rating_avg": salon.rating_avg,
+        }
+        cartes.append(carte)
+
+    suivant = (
+        curseur_encode(produits[-1].created_at, produits[-1].id)
+        if suite and produits
+        else None
+    )
+    return {"items": cartes, "next_cursor": suivant}
+
+
+async def _produits_deja_en_promotion(salon_ids) -> set:
+    """Les produits que la section des remises montre déjà.
+
+    Une requête, sur l'index `(target_id, active)`. On les écarte avant la
+    requête des produits plutôt qu'après : filtrer après coup creuserait des
+    pages à moitié vides, que le curseur ne saurait plus recoller.
+    """
+    maintenant = utcnow()
+    promos = await Promotion.find(
+        {
+            "salon_id": {"$in": list(salon_ids)},
+            "target": PromotionTarget.PRODUCT.value,
+            "active": True,
+            "starts_at": {"$lte": maintenant},
+            "ends_at": {"$gt": maintenant},
+        }
+    ).to_list()
+    return {p.target_id for p in promos}
+
+
 @router.get("", summary="Produits d'un salon")
 async def list_products(
     salon_id: PydanticObjectId,

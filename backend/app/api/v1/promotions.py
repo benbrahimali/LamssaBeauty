@@ -13,20 +13,19 @@ from app.core.deps import can_see_salon, get_salon
 from app.core.security import optional_user, require_role
 from app.core.timeutils import utcnow
 from app.models.documents import (
-    PUBLIC_SALON_FILTER,
     Product,
     Promotion,
     Salon,
     Service,
     User,
 )
-from app.models.enums import PromotionTarget, Role, SalonStatus
+from app.models.enums import PromotionTarget, Role
 from app.schemas.promotion import PromotionCreate, PromotionUpdate
+from app.services.vitrine_service import salons_visibles
 from app.services.promotion_service import (
     announce_due,
     discounted_price,
     effective_price,
-    live_promotions_for,
     overlaps,
     promo_is_live,
     savings,
@@ -169,38 +168,11 @@ async def _salons_visibles(
 ) -> dict[PydanticObjectId, Salon]:
     """Ceux de ces salons qu'un visiteur a le droit de voir, et assez proches.
 
-    Le filtre géographique passe par la base : reproduire une distance
-    sphérique ici donnerait un rayon différent de celui de la recherche, et
-    deux listes qui se contredisent.
+    La règle vit dans `vitrine_service`, parce que la vitrine des rayons pose
+    exactement la même question. Deux copies finiraient par dessiner deux
+    cercles différents pour le même client.
     """
-    match: dict = {
-        "_id": {"$in": list(ids)},
-        "status": SalonStatus.OPEN.value,
-        **PUBLIC_SALON_FILTER,
-    }
-    if not near:
-        return {s.id: s for s in await Salon.find(match).to_list()}
-
-    try:
-        lat, lng = (float(x) for x in near.split(","))
-    except ValueError:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, "Paramètre `near` attendu : lat,lng"
-        )
-    bruts = await Salon.aggregate(
-        [
-            {
-                "$geoNear": {
-                    "near": {"type": "Point", "coordinates": [lng, lat]},
-                    "distanceField": "distance_m",
-                    "maxDistance": max_km * 1000,
-                    "query": match,
-                    "spherical": True,
-                }
-            }
-        ]
-    ).to_list()
-    return {s.id: s for s in (Salon.model_validate(d) for d in bruts)}
+    return await salons_visibles(near, max_km, ids=ids, limite=None)
 
 
 async def _articles_vises(promos: list[Promotion]) -> dict:
