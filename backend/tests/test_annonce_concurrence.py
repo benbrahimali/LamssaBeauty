@@ -21,9 +21,17 @@ from app.services.annonce_service import (
     filtre_liberation_nouveaute,
     liberer_la_marque,
 )
+from app.core.timeutils import utcnow
 from app.workers import tasks
 
 MAINTENANT = datetime(2027, 1, 1, 12, tzinfo=timezone.utc)
+"""Repère figé, réservé aux fonctions pures à qui l'on passe `now`.
+
+Tout ce qui traverse `announce_promotion` lit l'horloge réelle : y mêler
+cette constante donne un test qui verdit le jour où on l'écrit et rougit
+le lendemain. C'est arrivé — la fenêtre de PromoFactice a expiré en cours
+de revue, et la CI a accusé un commit qui ne touchait que le Flutter.
+"""
 
 
 class CollectionFactice:
@@ -79,8 +87,10 @@ class PromoFactice:
         self.announced_at = announced_at
         self.discount_pct = 20.0
         self.promo_price = None
-        self.starts_at = MAINTENANT - timedelta(hours=1)
-        self.ends_at = MAINTENANT + timedelta(hours=1)
+        # Vivante par rapport à l'horloge que `announce_promotion` lit.
+        vraie_heure = utcnow()
+        self.starts_at = vraie_heure - timedelta(hours=1)
+        self.ends_at = vraie_heure + timedelta(hours=1)
 
 
 @pytest.fixture
@@ -129,7 +139,7 @@ class TestPromotionAnnonceeUneSeuleFois:
         Avant correction, les deux clients recevaient l'annonce deux fois.
         """
         envois, collection = annonce_isolee
-        collection.documents["p1"]["announced_at"] = MAINTENANT  # le cron est passé
+        collection.documents["p1"]["announced_at"] = utcnow()  # le cron est passé
 
         perime = PromoFactice(announced_at=None)  # l'objet de la tâche de fond
         assert await tasks.announce_promotion(perime) is False
@@ -157,8 +167,8 @@ class TestPromotionAnnonceeUneSeuleFois:
         remise de la semaine prochaine."""
         envois, collection = annonce_isolee
         future = PromoFactice()
-        future.starts_at = MAINTENANT + timedelta(days=7)
-        future.ends_at = MAINTENANT + timedelta(days=9)
+        future.starts_at = utcnow() + timedelta(days=7)
+        future.ends_at = utcnow() + timedelta(days=9)
 
         assert await tasks.announce_promotion(future) is False
         assert collection.appels == []
