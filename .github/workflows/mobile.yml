@@ -16,6 +16,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          # Épinglé, et non `stable`, parce qu'une CI qui installe un autre
+          # SDK que celui des développeurs ne dit pas la vérité sur leur code.
+          # `stable` a glissé jusqu'à 3.50.4 : l'analyse est devenue rouge le
+          # 30/12/2026 sur 108 dépréciations « material.dart → material_ui »,
+          # toutes de niveau info, sur des fichiers que personne n'avait
+          # touchés. Les étapes suivantes — tests et build — ne tournaient plus
+          # du tout. Remonter ce numéro est une décision à prendre, avec la
+          # migration qui va avec, pas une surprise du lundi matin.
+          flutter-version: 3.38.7
           channel: stable
           cache: true
 
