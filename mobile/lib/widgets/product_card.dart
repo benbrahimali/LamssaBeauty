@@ -6,6 +6,50 @@ import '../core/money.dart';
 import '../data/product.dart';
 import '../theme/app_theme.dart';
 
+/// La pastille commune aux badges du rayon.
+///
+/// Les trois badges avaient la même forme recopiée trois fois, et le même
+/// défaut : serrés, ils repliaient leur libellé lettre par lettre — « متو /
+/// فر ». Le libellé tient désormais sur une ligne, quitte à être tronqué :
+/// un mot coupé se comprend encore, un mot empilé à la verticale, non.
+class TagBadge extends StatelessWidget {
+  const TagBadge({
+    super.key,
+    required this.label,
+    required this.color,
+    this.compact = false,
+    this.onTap,
+  });
+
+  final String label;
+  final Color color;
+  final bool compact;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final pastille = Container(
+      padding: EdgeInsets.symmetric(
+          horizontal: compact ? 8 : 10, vertical: compact ? 4 : 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(50),
+        border: Border.all(color: color.withValues(alpha: 0.38)),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.ellipsis,
+        style: AppTextStyle.dmSans(
+            size: compact ? 10 : 11, weight: FontWeight.w700, color: color),
+      ),
+    );
+    if (onTap == null) return pastille;
+    return GestureDetector(onTap: onTap, child: pastille);
+  }
+}
+
 /// Badge d'état du rayon (§3.9).
 ///
 /// La couleur porte l'information : un client doit voir d'un coup d'œil qu'un
@@ -23,21 +67,8 @@ class StockBadge extends StatelessWidget {
       };
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: _couleur.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(50),
-        border: Border.all(color: _couleur.withValues(alpha: 0.35)),
-      ),
-      child: Text(
-        state.label,
-        style: AppTextStyle.dmSans(
-            size: compact ? 10 : 11, weight: FontWeight.w700, color: _couleur),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      TagBadge(label: state.label, color: _couleur, compact: compact);
 }
 
 /// Badge « promotion » (§3.10).
@@ -52,20 +83,32 @@ class PromoBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final arrondi = savingsPct.round();
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: AppColors.pink.withValues(alpha: 0.18),
-        borderRadius: BorderRadius.circular(50),
-        border: Border.all(color: AppColors.pink.withValues(alpha: 0.4)),
-      ),
-      child: Text(
-        arrondi > 0 ? '🔥 -$arrondi %' : '🔥 تخفيض',
-        style: AppTextStyle.dmSans(
-            size: 10, weight: FontWeight.w700, color: AppColors.pink),
-      ),
+    return TagBadge(
+      label: arrondi > 0 ? '🔥 -$arrondi %' : '🔥 تخفيض',
+      color: AppColors.pink,
+      compact: true,
     );
   }
+}
+
+/// Bouton d'attente de réassort (§3.9).
+///
+/// Un produit épuisé n'est pas une impasse : le client demande à être prévenu
+/// de son retour, et le voit tout de suite à l'état du bouton — une demande
+/// dont rien ne dit qu'elle est partie se redemande dix fois.
+class WatchButton extends StatelessWidget {
+  const WatchButton({super.key, required this.watching, this.onTap});
+
+  final bool watching;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => TagBadge(
+        label: watching ? '✅ باش نعيّطولك' : '🔔 عيّطلي كي يرجع',
+        color: watching ? AppColors.green : AppColors.gold,
+        compact: true,
+        onTap: onTap,
+      );
 }
 
 /// La photo d'un produit, ou un repli lisible quand il n'y en a pas.
@@ -100,39 +143,6 @@ class ProductThumb extends StatelessWidget {
         alignment: Alignment.center,
         child: Text('🧴', style: TextStyle(fontSize: size * 0.4)),
       );
-}
-
-/// Bouton d'attente de réassort (§3.9).
-///
-/// Un produit épuisé n'est pas une impasse : le client demande à être prévenu
-/// de son retour, et le voit tout de suite à l'état du bouton — une demande
-/// dont rien ne dit qu'elle est partie se redemande dix fois.
-class WatchButton extends StatelessWidget {
-  const WatchButton({super.key, required this.watching, this.onTap});
-
-  final bool watching;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final couleur = watching ? AppColors.green : AppColors.gold;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: couleur.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(50),
-          border: Border.all(color: couleur.withValues(alpha: 0.4)),
-        ),
-        child: Text(
-          watching ? '✅ باش نعيّطولك' : '🔔 عيّطلي كي يرجع',
-          style: AppTextStyle.dmSans(
-              size: 10, weight: FontWeight.w700, color: couleur),
-        ),
-      ),
-    );
-  }
 }
 
 /// Un produit tel que le client le voit dans la fiche du salon.
@@ -225,6 +235,115 @@ class ProductCard extends StatelessWidget {
                       AppTextStyle.playfair(size: 16, color: AppColors.gold)),
             ]),
           ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Un produit tel que le gérant le voit dans la gestion du salon.
+///
+/// Tenait sur une seule ligne : photo, nom, badges, prix et trois boutons.
+/// Les badges n'y recevaient qu'une soixantaine de pixels et se repliaient
+/// lettre par lettre — « متو / فر », « -2 / 0 / % ». Ils ont maintenant leur
+/// propre ligne, sur toute la largeur de la carte.
+class ManagedProductTile extends StatelessWidget {
+  const ManagedProductTile({
+    super.key,
+    required this.product,
+    required this.menu,
+    this.onSell,
+    this.onStock,
+  });
+
+  final Product product;
+
+  /// Le menu « bdel / na7i » du gérant, monté par l'écran.
+  final Widget menu;
+  final VoidCallback? onSell;
+  final VoidCallback? onStock;
+
+  @override
+  Widget build(BuildContext context) {
+    return Opacity(
+      // Un produit retiré de la vente reste listé pour le gérant : lui seul
+      // peut le remettre en rayon.
+      opacity: product.active ? 1 : 0.5,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppColors.card,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Column(children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            ProductThumb(product: product, size: 54),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(product.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyle.dmSans(
+                          size: 14, weight: FontWeight.w700)),
+                  const SizedBox(height: 4),
+                  Text('${product.stock} في المخزون',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          AppTextStyle.dmSans(size: 11, color: AppColors.sub)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            // En promotion, les deux prix : la remise ne se voit que par
+            // rapport au prix de départ.
+            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              if (product.onPromotion)
+                Text(formatDt(product.price),
+                    style: AppTextStyle.dmSans(size: 11, color: AppColors.sub)
+                        .copyWith(decoration: TextDecoration.lineThrough)),
+              Text(formatDt(product.finalPrice),
+                  style:
+                      AppTextStyle.playfair(size: 16, color: AppColors.gold)),
+            ]),
+          ]),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(
+              child: Wrap(spacing: 6, runSpacing: 6, children: [
+                StockBadge(state: product.stockState, compact: true),
+                if (product.onPromotion)
+                  PromoBadge(savingsPct: product.savingsPct),
+                if (!product.active)
+                  const TagBadge(
+                      label: 'موقّف', color: AppColors.red, compact: true),
+              ]),
+            ),
+            // Boutons resserrés : vendre, stock et le menu tiennent en bout
+            // de ligne sur un téléphone ordinaire.
+            if (product.sellable)
+              IconButton(
+                tooltip: 'بيع',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                onPressed: onSell,
+                icon: const Icon(Icons.point_of_sale_rounded,
+                    size: 18, color: AppColors.gold),
+              ),
+            IconButton(
+              tooltip: 'المخزون',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              onPressed: onStock,
+              icon: const Icon(Icons.inventory_2_outlined,
+                  size: 18, color: AppColors.sub),
+            ),
+            menu,
+          ]),
         ]),
       ),
     );

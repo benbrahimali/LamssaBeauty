@@ -64,6 +64,9 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^3.0.0
   flutter_launcher_icons: ^0.13.1
+  # Le seam par lequel les tests remplacent l'appareil photo : sans lui, il
+  # faudrait un vrai appareil pour vérifier qu'une photo part bien.
+  image_picker_platform_interface: ^2.10.0
 
 flutter_launcher_icons:
   android: true
